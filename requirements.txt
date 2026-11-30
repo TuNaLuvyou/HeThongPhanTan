@@ -1,2 +1,23 @@
-# Thư viện ngoài duy nhất: driver Postgres để kết nối Supabase (có thể đổi sau khi nhóm chốt)
-psycopg2-binary
+# requirements.txt - Thư viện ngoài cho một node.
+# Cài đặt:  pip install -r requirements.txt   (sau khi kích hoạt venv)
+# Toàn bộ code dự án chỉ dùng đúng một thư viện ngoài; mọi thứ khác là stdlib.
+
+# ---------------------------------------------------------------------------
+# Driver Postgres / Supabase (core/bank_service.py)
+# ---------------------------------------------------------------------------
+# Pin phiên bản đang chạy thật trong venv của nhóm (Python 3.14, Windows/macOS/Linux).
+# psycopg2-binary kèm sẵn bản nhị phân, không cần compiler hay libpq khi cài.
+psycopg2-binary==2.9.13
+
+# Lưu ý khi thêm máy mới, tránh cài nhầm:
+# - Tkinter (ui/app_window.py) là thư viện theo bộ cài Python, KHÔNG cài qua pip:
+#     Linux:  sudo apt install python3-tk
+#     macOS:  brew install python-tk
+#     Windows: đã có sẵn trong bộ cài chính thức.
+# - File .env được đọc tay trong core/bank_service.py (_database_url_from_env_file),
+#   nên không cần python-dotenv.
+# - Bộ test (tests/) chạy bằng unittest có sẵn:
+#     python -m unittest discover -s tests
+#   nên không cần pytest hay thư viện test nào khác.
+# - Chọn psycopg2-binary hay psycopg 3 vẫn là mục CẦN CHỐT 133.f trong docs/TECHS.md;
+#   file này giữ psycopg2 theo code hiện tại, đừng đổi một chiều.

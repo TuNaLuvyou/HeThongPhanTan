@@ -12,15 +12,15 @@ Trên macOS ngoài venv, thay `python` bằng `python3`.
 
 | File | Số test | Phạm vi |
 |---|---:|---|
-| `tests/test_bully.py` | 16 | Bầu chọn trên mạng giả lập, heartbeat, chuyển vai trò, dừng node, bỏ công bố ID thấp đến trễ |
+| `tests/test_bully.py` | 21 | Bầu chọn trên mạng giả lập, heartbeat, chuyển vai trò, dừng node, bỏ công bố ID thấp đến trễ, hỏi lại node ID cao mở lại giữa cuộc bầu, nhường quyền qua HEARTBEAT |
 | `tests/test_lock_flow.py` | 10 | Xin/cấp/trả khoá, FIFO, huỷ đơn khi đổi điều phối viên, phát hiện mất phản hồi |
 | `tests/test_balance_sync.py` | 8 | Thông báo số dư sau giao dịch thành công, bỏ qua giao dịch lỗi, retry gửi, kết nối đọc DB riêng và TCP khi rảnh |
 | `tests/test_startup.py` | 6 | Bully chạy trước khi kết nối xong, thử lại peer offline, bỏ qua peer đã kết nối, đóng node dừng thử lại và đường gửi ngược |
-| `tests/test_membership.py` | 7 | TCP thật: tự kết nối theo cấu hình không cần join, node mở sau, ID cao/thấp gia nhập, phát hiện mesh, bầu lại, kết nối lại và log UI hai phía |
+| `tests/test_membership.py` | 9 | TCP thật: tự kết nối theo cấu hình không cần join, node mở sau, ID cao/thấp gia nhập, phát hiện mesh, bầu lại, kết nối lại, log UI hai phía, `JOIN` trước khi gắn handler và coordinator cũ mở lại giữa cuộc bầu |
 | `tests/test_concurrent_access.py` | 3 | Nhiều luồng xin quyền đồng thời chỉ cấp một node, giữ FIFO khi trả quyền đồng thời có yêu cầu mới, bỏ qua trả quyền sai người |
 | `tests/test_transaction_delay.py` | 7 | Nạp/rút đếm ngược trước khi ghi, thay đổi/tắt delay, đóng khi đang chờ, rút vượt số dư, FIFO hoạt động trong lúc delay, GRANT lặp và hai thao tác đồng thời |
 
-Kết quả đã kiểm tra trên Windows: **57 test thành công**. Bộ test không mở giao diện và không truy cập DB thật; test mạng dùng `socketpair()` và TCP localhost. Đếm ngược được kiểm tra bằng đồng hồ giả để không phải chờ 3 giây trong mỗi test; riêng kiểm thử giao diện Tkinter ẩn với DB giả lập đã xác nhận cả nạp/rút hiển thị đếm 3 → 2 → 1 → 0 và bật lại hai nút sau giao dịch. Chưa xác nhận Supabase và kết nối ứng dụng đầy đủ trên nhiều máy qua ZeroTier.
+Kết quả đã kiểm tra trên Windows: **64 test thành công**. Bộ test không mở giao diện và không truy cập DB thật; test mạng dùng `socketpair()` và TCP localhost. Đếm ngược được kiểm tra bằng đồng hồ giả để không phải chờ 3 giây trong mỗi test; riêng kiểm thử giao diện Tkinter ẩn với DB giả lập đã xác nhận cả nạp/rút hiển thị đếm 3 → 2 → 1 → 0 và bật lại hai nút sau giao dịch. Chưa xác nhận Supabase và kết nối ứng dụng đầy đủ trên nhiều máy qua ZeroTier.
 
 ## 2. Điều kiện trước khi thử nhiều máy
 
@@ -83,5 +83,6 @@ Gọi số dư trước khi thử là `B`. Dùng giá trị thực tế trong DB
 - Node giữ khoá crash trước khi trả quyền có thể làm hàng đợi chờ vô hạn; chưa có cơ chế thu hồi khoá.
 - Khi đổi điều phối viên, đơn đang chờ bị huỷ và cần bấm lại. Giao dịch đang thực thi trong lúc chuyển vai trò chưa có fencing/version bảo vệ.
 - Thông báo số dư thử gửi lại một lần nếu lần gửi đầu thất bại, không lưu để phát lại; chưa có đồng bộ bù cho mọi trường hợp mất kết nối. Thay đổi DB trực tiếp ngoài ứng dụng cũng không phát thông báo.
-- Worker TCP tự kết nối lại các peer cấu hình khi đường gửi mất, nhưng không bảo đảm phục hồi mọi trường hợp chia cắt mạng hoặc giao dịch đang chạy. Địa chỉ cấu hình sai hoặc peer không truy cập được có thể khiến mỗi nhóm tạm tự làm coordinator.
+- Worker TCP tự kết nối lại các peer cấu hình khi đường gửi mất. Hai coordinator tạm thời (node mở lại giữa cuộc bầu, công bố `COORDINATOR` gửi lúc chưa biết thành viên) được gom lại qua `ELECTION` gửi lại, bản tin `JOIN` và `HEARTBEAT`; chưa kiểm chứng bằng chia cắt mạng thật hoặc giao dịch đang chạy giữa lúc chuyển vai trò. Địa chỉ cấu hình sai làm các nhóm không nối được nhau thì vẫn tự bầu riêng.
+- Danh sách thành viên đã phát hiện (`NetworkServer._peers`) không bị xoá khi peer mất kết nối, nên node offline vẫn được tính là thành viên ID cao trong lúc bầu chọn (chờ hết `ELECTION_ANSWER_TIMEOUT` mới tự phong).
 - Ghi lại lỗi terminal, vai trò/điều phối viên trên từng cửa sổ và file `logs/node_<id>.log` để đối chiếu. Không chia sẻ `.env` hoặc mật khẩu trong báo cáo.

@@ -499,6 +499,14 @@ class NetworkServer:
                         pass
 
                 if self._handler is None:
+                    # Bắt tay thành viên vẫn phải chạy: main.py mở cổng trước khi
+                    # kịp gắn handler. Bỏ qua JOIN ở đây thì hai phía không ai biết
+                    # địa chỉ của ai, mà TCP đang nối sẵn nên cũng không thử lại.
+                    try:
+                        if message.get("type") in ("JOIN", "JOIN_ACK"):
+                            self._handle_join(message, conn)
+                    except Exception as exc:
+                        log_event(self.node_id, "HANDLER_ERROR", str(exc))
                     continue
 
                 try:

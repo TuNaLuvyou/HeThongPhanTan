@@ -1,6 +1,7 @@
 # tests/test_bully.py - Kiem thu giai thuat Bully tren mesh gia lap (khong dung socket).
 # Chay: python -m unittest discover -s tests
 
+import threading
 import time
 import unittest
 from unittest import mock
@@ -76,6 +77,7 @@ class BullyTest(unittest.TestCase):
                 bully_module, "log_event", lambda nid, event, detail="": self.logs.append((nid, event, detail))
             ),
             mock.patch.object(bully_module, "ELECTION_ANSWER_TIMEOUT", 0.2),
+            mock.patch.object(bully_module, "ELECTION_RETRY_INTERVAL", 0.05),
             mock.patch.object(bully_module, "HEARTBEAT_INTERVAL", 0.05),
             mock.patch.object(bully_module, "COORDINATOR_SILENCE_TIMEOUT", 0.3),
         ]
@@ -86,11 +88,26 @@ class BullyTest(unittest.TestCase):
     def events(self, name):
         return [row for row in self.logs if row[1] == name]
 
+    def settle(self, mesh, timeout=3.0):
+        """Cho den khi khong con cuoc bau nao chay.
+
+        _on_election khoi dong bau cua o thread rieng (de not chan luong doc
+        socket), nen trang thai coordinator chi on dinh sau mot vai vong lap.
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            electing = [n for n in mesh.nodes.values() if n.online and n.bully.state == "ELECTING"]
+            if not electing:
+                return True
+            time.sleep(0.01)
+        return False
+
     def converge(self, mesh):
         """Bat dau bau cua o moi node dang chay, nhu luc both may cung khoi dong."""
         for node in mesh.nodes.values():
             if node.online:
                 node.bully._start_election("TEST")
+        self.assertTrue(self.settle(mesh), "bau cua khong ket thuc duoc")
 
     # ------------------------------------------------------------------ BAU CU
 
@@ -275,6 +292,104 @@ class BullyTest(unittest.TestCase):
         # Node da roi mang thi khong duoc tu khoi dong bau cua lai.
         follower.trigger_election("MANUAL")
         self.assertEqual([], self.events("ELECTION_START"))
+        self.assertTrue(self.events("IGNORE_AFTER_STOP"))
+
+    # --------------------------------------------- LOI TRAO DOI NHAT QUAN (split-brain)
+
+    def test_higher_node_restarted_mid_election_is_asked_again(self):
+        """FLOWS muc 1.6: nut ID cao hon mo lai DUNG LUC dang bau thi van phai duoc hoi lai.
+
+        Cuoc bau cua nut thap hon luu ket qua gui that bai tam thoi, nen no phai thu
+        lai cho den het ELECTION_ANSWER_TIMEOUT; neu khong nut mo muon bi bo qua va
+        nut thap hon tu phong minh thanh coordinator.
+        """
+        mesh = FakeMesh((1, 2))
+        mesh.nodes[2].online = False
+        bully1 = mesh.nodes[1].bully
+        finished = threading.Event()
+
+        def elect():
+            bully1._start_election("WATCHDOG")
+            finished.set()
+
+        threading.Thread(target=elect, daemon=True).start()
+        time.sleep(0.05)
+        mesh.nodes[2].online = True  # Mo lai ngay trong cua so cho ANSWER cua nut 1.
+
+        self.assertTrue(finished.wait(3), "cuoc bau cua nut 1 khong bao gio ket thuc")
+        self.assertTrue(self.settle(mesh), "co cuoc bau khong bao gio ket thuc")
+        self.assertTrue(self.events("ELECTION_SEND_FAIL"))
+        self.assertTrue(mesh.nodes[2].bully.is_coordinator(), "nut 2 phai thang")
+        self.assertFalse(bully1.is_coordinator(), "khong duoc ton tai hai coordinator")
+        self.assertEqual(2, bully1.coordinator_id)
+
+    def test_heartbeat_from_higher_coordinator_resolves_double_coordinator(self):
+        """Hai coordinator cung ton tai: HEARTBEAT cua node ID cao hon du de node thap nhuong.
+
+        Truoc day node dang COORDINATOR bo qua HEARTBEAT cua node khac, nen sau khi
+        coordinator cu mo lai hai ben khong con cach nao phat hien nhau.
+        """
+        mesh = FakeMesh((1, 2))
+        lower = mesh.nodes[1].bully
+        upper = mesh.nodes[2].bully
+        lower.state = "COORDINATOR"
+        lower.coordinator_id = 1
+        upper.state = "COORDINATOR"
+        upper.coordinator_id = 2
+
+        upper._send_heartbeats()
+
+        self.assertTrue(upper.is_coordinator())
+        self.assertFalse(lower.is_coordinator())
+        self.assertEqual(2, lower.coordinator_id)
+        self.assertEqual(
+            [(1, "Điều phối viên hiện tại: nút 2")],
+            [(nid, detail) for nid, _, detail in self.events("STEP_DOWN")],
+        )
+
+    def test_heartbeat_from_other_node_does_not_hide_dead_coordinator(self):
+        """HEARTBEAT cua node khong phai coordinator khong duoc xoa thoi gian im lang."""
+        mesh = FakeMesh((0, 1, 2))
+        self.converge(mesh)
+        follower = mesh.nodes[0].bully
+        mesh.nodes[2].online = False
+        follower._last_coordinator_seen = time.monotonic() - 5
+        stale_seen = follower._last_coordinator_seen
+        before = len(self.events("COORDINATOR_FAIL"))
+
+        follower.handle_message(0, {"type": "HEARTBEAT", "from": 1}, 1, FakeConn(mesh, 0, 1))
+        self.assertEqual(stale_seen, follower._last_coordinator_seen)
+
+        follower._watch_coordinator()
+        self.assertEqual(before + 1, len(self.events("COORDINATOR_FAIL")))
+        self.settle(mesh)
+
+    def test_stop_clears_role_and_coordinator_claim(self):
+        """Node dung vong canh thi khong con giu vai tro nao trong giao dien."""
+        mesh = FakeMesh((1, 2))
+        coordinator = mesh.nodes[2].bully
+        coordinator.state = "COORDINATOR"
+        coordinator.coordinator_id = 2
+
+        coordinator.stop()
+
+        self.assertEqual("IDLE", coordinator.state)
+        self.assertIsNone(coordinator.coordinator_id)
+        self.assertFalse(coordinator.is_coordinator())
+
+    def test_stopped_node_does_not_answer_election(self):
+        """Node da stop khong duoc tra ANSWER, neu khong node khac nhuong quyen voi ma."""
+        mesh = FakeMesh((1, 2))
+        upper = mesh.nodes[2].bully
+        upper.state = "COORDINATOR"
+        upper.coordinator_id = 2
+        upper.stop()
+        lower = mesh.nodes[1].bully
+        lower.state = "ELECTING"
+
+        upper.handle_message(2, {"type": "ELECTION", "from": 1}, 1, FakeConn(mesh, 2, 1))
+
+        self.assertEqual({}, lower._election_answers)
         self.assertTrue(self.events("IGNORE_AFTER_STOP"))
 
 

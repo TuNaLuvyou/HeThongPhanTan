@@ -1,7 +1,9 @@
 """Gia nhập qua TCP thật, mỗi node chỉ có cấu hình của chính mình."""
 
-import unittest
 import socket
+import threading
+import time
+import unittest
 from unittest import mock
 
 from core.bully import Bully
@@ -149,6 +151,69 @@ class MembershipTest(unittest.TestCase):
             old = first.server._clients.pop(2)
         old.close()
         self.assertTrue(first.server.send(2, {"type": "HEARTBEAT_ACK", "from": 0}))
+
+    def test_join_before_message_handler_still_builds_membership(self):
+        """JOIN tới lúc chưa gắn handler vẫn phải trả JOIN_ACK.
+
+        main.py mở cổng trước rồi mới gắn handler trong NodeRuntime.start(); nếu gói
+        bắt tay bị bỏ qua trong khoảng đó thì hai phía không biết địa chỉ của nhau,
+        mà TCP đã nối sẵn nên không bao giờ thử lại -> hai coordinator vĩnh viễn.
+        """
+        host = NetworkServer(5, "127.0.0.1", 0, timeout=0.2)
+        self.assertTrue(host.start())
+        self.addCleanup(host.stop)
+        guest = NetworkServer(3, "127.0.0.1", 0, timeout=0.2)
+        self.assertTrue(guest.start())
+        self.addCleanup(guest.stop)
+
+        self.assertTrue(guest.join("127.0.0.1", host.port))
+
+        self.assertTrue(wait_until(lambda: host.peer_ids() == [3] and guest.peer_ids() == [5], timeout=3))
+        self.assertTrue(host.is_connected(3))
+
+    def test_old_coordinator_restarted_mid_election_leaves_one_coordinator(self):
+        """Node điều phối tắt giữa cuộc bầu rồi mở lại đúng cổng: chỉ còn một coordinator.
+
+        Node mở lại tự phong ngay khi chưa phát hiện thành viên nào (FLOWS mục 1.3),
+        nên ba đường phát hiện nhau phải chạy được: gửi lại ELECTION cho node ID cao
+        hơn vừa sống lại, COORDINATOR gửi qua bản tin JOIN, và HEARTBEAT coi như bằng
+        chứng điều phối của node ID cao hơn.
+        """
+        for target, value in (("core.bully.ELECTION_ANSWER_TIMEOUT", 1.0),
+                              ("core.bully.ELECTION_RETRY_INTERVAL", 0.05)):
+            patcher = mock.patch(target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        first = self.node(3)
+        middle = self.node(4)
+        old = self.node(5)
+        for runtime in (first, middle, old):
+            self.configure(runtime, (first, middle, old))
+        self.join(old, first)
+        self.join(middle, first)
+        self.assertTrue(wait_until(lambda: all(n.bully.coordinator_id == 5
+                                              for n in (first, middle, old)), timeout=4))
+
+        old_port = old.server.port
+        old.bully.stop()
+        old.server.stop()
+
+        # Hai node còn lại đang chờ ANSWER thì node cũ mở lại.
+        for runtime in (first, middle):
+            threading.Thread(target=runtime.bully._start_election, args=("TEST",), daemon=True).start()
+        time.sleep(0.1)
+
+        revived = self.node(5, old_port)
+        for runtime in (first, middle, revived):
+            self.configure(runtime, (first, middle, revived))
+            runtime.start()
+
+        self.assertTrue(wait_until(lambda: all(n.bully.coordinator_id == 5
+                                              for n in (first, middle, revived)), timeout=10),
+                        "hai coordinator khong ghep lai duoc thanh mot")
+        self.assertEqual([True, False, False],
+                         [n.bully.is_coordinator() for n in (revived, first, middle)])
 
 
 if __name__ == "__main__":
