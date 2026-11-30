@@ -159,6 +159,7 @@ class AppWindow:
         controls.columnconfigure(0, weight=1)
         self.amount_entry = ttk.Entry(controls, style="Fund.TEntry", width=16, font=(self._font, 14))
         self.amount_entry.grid(row=0, column=0, sticky="ew", padx=(0, 12))
+        self.amount_entry.bind("<KeyRelease>", self._format_amount_entry)
         self.deposit_button = ttk.Button(
             controls, text="Nạp tiền", style="Deposit.Fund.TButton", command=self._handle_deposit,
         )
@@ -269,9 +270,32 @@ class AppWindow:
     # Thao tác của người dùng
     # ------------------------------------------------------------------
 
+    def _format_amount_entry(self, _event=None) -> None:
+        """Tự động định dạng dấu chấm phân cách hàng nghìn khi nhập số tiền."""
+        text = self.amount_entry.get()
+        cursor = self.amount_entry.index(tk.INSERT)
+        digits_before_cursor = sum(1 for ch in text[:cursor] if ch.isdigit())
+
+        digits = "".join(ch for ch in text if ch.isdigit())
+        formatted = f"{int(digits):,}".replace(",", ".") if digits else ""
+
+        if formatted != text:
+            self.amount_entry.delete(0, tk.END)
+            self.amount_entry.insert(0, formatted)
+
+        new_cursor = 0
+        seen_digits = 0
+        for idx, ch in enumerate(formatted):
+            if seen_digits >= digits_before_cursor:
+                break
+            if ch.isdigit():
+                seen_digits += 1
+            new_cursor = idx + 1
+        self.amount_entry.icursor(new_cursor)
+
     def _get_amount(self) -> Optional[int]:
         """Đọc số tiền từ ô nhập. Trả về None nếu không hợp lệ."""
-        text = self.amount_entry.get().strip()
+        text = self.amount_entry.get().strip().replace(".", "")
 
         if not text.isdigit():
             messagebox.showerror("Lỗi", "Số tiền phải là số nguyên dương.")
