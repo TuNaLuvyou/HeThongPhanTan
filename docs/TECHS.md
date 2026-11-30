@@ -60,7 +60,7 @@
 | `ELECTION` | `{"type": "ELECTION", "from": 2}` | Node bắt đầu bầu cử → các node có ID lớn hơn |
 | `ANSWER` | `{"type": "ANSWER", "from": 4, "to": 2}` | Chỉ node có ID lớn hơn node khởi động bầu cử → node khởi động |
 | `COORDINATOR` | `{"type": "COORDINATOR", "from": 4}` | Node thắng cử broadcast cho tất cả; coordinator đang tại vị cũng trả riêng cho node ID nhỏ hơn khi nhận `ELECTION` (FLOWS mục 2) |
-| `HEARTBEAT` | `{"type": "HEARTBEAT", "from": 4}` | Coordinator → từng peer, mỗi `HEARTBEAT_INTERVAL` |
+| `HEARTBEAT` | `{"type": "HEARTBEAT", "from": 4}` | Coordinator → từng peer, mỗi `HEARTBEAT_INTERVAL`. Nhận từ ID cao hơn cũng là bằng chứng điều phối: node đang tự nhận coordinator thì nhường, node chưa biết coordinator thì theo (FLOWS mục 2.7) |
 | `HEARTBEAT_ACK` | `{"type": "HEARTBEAT_ACK", "from": 2, "to": 4}` | Peer (không phải coordinator) → coordinator |
 | `REQUEST` | `{"type": "REQUEST", "from": 2}` | Node có giao dịch → coordinator |
 | `GRANT` | `{"type": "GRANT", "from": 4}` | Coordinator → node được cấp quyền |
@@ -122,6 +122,7 @@
 - **a.** Duyệt đầy đủ cấu trúc trường JSON theo bảng code hiện tại ở mục 6. Tên thông điệp đã được đổi theo yêu cầu; trạng thái này không có nghĩa đã bổ sung xử lý yêu cầu trùng, mất thông điệp hoặc phân mảnh mạng.
 - **b.** Tham số thời gian: CẦN CHỐT. Code hiện đang dùng (đơn vị giây):
   - `ELECTION_ANSWER_TIMEOUT = 5.0` (`core/bully.py`) — chờ `ANSWER` khi có thành viên ID cao hơn; không có thì tự làm coordinator ngay.
+  - `ELECTION_RETRY_INTERVAL = 1.0` (`core/bully.py`) — khoảng cách gửi lại `ELECTION` cho thành viên ID cao hơn đã gửi thất bại khi đang bầu, để node tắt rồi mở lại giữa cuộc bầu vẫn được hỏi (FLOWS mục 2.5). Giá trị mới, CẦN CHỐT cùng mục này.
   - `HEARTBEAT_INTERVAL = 2.0` (`core/bully.py`) — chu kỳ coordinator gửi `HEARTBEAT` và chu kỳ vòng canh kiểm tra.
   - `HEARTBEAT_TIMEOUT = 3.0` (`core/bully.py`) — peer không trả `HEARTBEAT_ACK` quá ngần này bị coi là offline (chỉ để ghi log, không kích hoạt bầu cử).
   - `COORDINATOR_SILENCE_TIMEOUT = 6.0` (`core/bully.py`) — node phụ phát hiện coordinator im lặng, bầu lại (FLOWS mục 2a).

@@ -42,6 +42,11 @@ HEARTBEAT_ACK = "HEARTBEAT_ACK"
 # Chờ tối đa bao lâu để nhận ANSWER từ các node ID lớn hơn.
 ELECTION_ANSWER_TIMEOUT = 5.0
 
+# Khoảng cách gửi lại ELECTION cho một node ID lớn hơn đã gửi thất bại trong lúc
+# đang bầu. Nhờ này node tắt rồi mở lại giữa cuộc bầu vẫn được hỏi, không bị coi
+# là đã chết mãi mãi.
+ELECTION_RETRY_INTERVAL = 1.0
+
 # Chu kỳ coordinator gửi HEARTBEAT và chu kỳ vòng canh kiểm tra.
 HEARTBEAT_INTERVAL = 2.0
 
@@ -117,6 +122,11 @@ class Bully:
         with self._election_lock:
             self._running = False
             self._stopped = True
+            # Đã rời mạng thì không giữ vai trò nào nữa, nếu không giao diện
+            # vẫn báo "Điều phối viên" và node vẫn được tính là đang điều phối.
+            self.state = "IDLE"
+            self.coordinator_id = None
+            self._election_answers = {}
 
         if self._loop_thread is not None:
             self._loop_thread.join(timeout=HEARTBEAT_INTERVAL)
@@ -153,8 +163,9 @@ class Bully:
     def _start_election(self, reason: str = "") -> None:
         """Chạy một cuộc bầu cử theo giải thuật Bully.
 
-        Quy tắc (FLOWS mục 1.5 và 2.3):
-        - Gửi ELECTION cho mọi node có ID lớn hơn.
+        Quy tắc (FLOWS mục 1.5, 1.6 và 2.3):
+        - Gửi ELECTION cho mọi node có ID lớn hơn đã phát hiện.
+        - Trong lúc chờ, node ID lớn hơn mới xuất hiện cũng được gửi ELECTION.
         - Nếu có node trả ANSWER: dừng lại, chờ node đó công bố COORDINATOR.
         - Nếu không ai trả lời trong ELECTION_ANSWER_TIMEOUT: tự làm coordinator.
         """
@@ -184,20 +195,13 @@ class Bully:
             reason_text = f"nhận yêu cầu bầu chọn từ nút {reason.removeprefix('ELECTION_FROM_')}"
         log_event(self.node_id, "ELECTION_START", f"Nút {self.node_id}; lý do: {reason_text}")
 
-        # Chỉ các node có ID lớn hơn mới có quyền trả lời.
-        higher_peer_ids = []
-        for peer_id in self._peer_ids():
-            if peer_id > self.node_id:
-                higher_peer_ids.append(peer_id)
-        higher_peer_ids.sort()
-
-        for peer_id in higher_peer_ids:
-            payload = {"type": ELECTION, "from": self.node_id}
-            if not self.server.send(peer_id, payload):
-                log_event(self.node_id, "ELECTION_SEND_FAIL", f"Nút nhận: {peer_id}")
-
-        # Không có thành viên ID cao hơn thì không cần chờ ANSWER.
-        deadline = time.monotonic() + (ELECTION_ANSWER_TIMEOUT if higher_peer_ids else 0)
+        # Danh sách ID cao hơn được quét lại mỗi vòng thay vì chốt một lần:
+        # nút ID cao hơn có thể vừa mở lại sau khi cuộc bầu chọn bắt đầu, và nếu
+        # bỏ qua thì hai node cùng tự nhận điều phối viên (FLOWS mục 1.6).
+        elected_at = time.monotonic()
+        contacted_higher: set = set()
+        last_attempt_at: dict = {}
+        last_contact_at = elected_at
         answered_peer_ids = []
 
         while True:
@@ -219,6 +223,30 @@ class Bully:
             if answered_peer_ids:
                 log_event(self.node_id, "ELECTION_YIELD", f"Các nút ID cao hơn đang hoạt động: {answered_peer_ids}")
                 return
+
+            now = time.monotonic()
+            higher_peer_ids = [p for p in self._peer_ids() if p > self.node_id]
+            for peer_id in higher_peer_ids:
+                if peer_id in contacted_higher:
+                    continue
+                if now - last_attempt_at.get(peer_id, 0.0) < ELECTION_RETRY_INTERVAL:
+                    continue
+                last_attempt_at[peer_id] = now
+                payload = {"type": ELECTION, "from": self.node_id}
+                if not self.server.send(peer_id, payload):
+                    # Gửi không tới: để nguyên chưa liên hệ, nút đó mở lại sẽ được
+                    # hỏi lại ở các vòng sau thay vì bị loại vĩnh viễn khỏi cuộc bầu.
+                    log_event(self.node_id, "ELECTION_SEND_FAIL", f"Nút nhận: {peer_id}")
+                    continue
+                contacted_higher.add(peer_id)
+                last_contact_at = time.monotonic()
+
+            if contacted_higher or higher_peer_ids:
+                # Đã hỏi (hoặc đã thử hỏi) node ID cao hơn: chờ trọn một chu kỳ trả lời.
+                deadline = max(last_contact_at, elected_at) + ELECTION_ANSWER_TIMEOUT
+            else:
+                # Không phát hiện node ID cao hơn nào: nhận vai trò ngay (mục 1.3).
+                deadline = now
 
             if time.monotonic() >= deadline:
                 break
@@ -341,6 +369,16 @@ class Bully:
         if sender_id is not None:
             sender_id = int(sender_id)
 
+        if self._stopped:
+            # Node đã đóng cửa sổ mà kết nối còn hở (peer chưa nhận ra là đã tắt)
+            # thì không trả lời bất kỳ gói tin Bully nào. Trả ANSWER/COORDINATOR
+            # lúc này làm các node đang sống nhường quyền cho một nút đã rời mạng.
+            log_event(
+                self.node_id, "IGNORE_AFTER_STOP",
+                f"Bỏ qua gói tin {message_type} từ nút {sender_id}",
+            )
+            return
+
         if message_type == ELECTION:
             self._on_election(sender_id, conn)
         elif message_type == ANSWER:
@@ -379,7 +417,14 @@ class Bully:
             self.server.send(self.coordinator_id, {"type": ELECTION, "from": self.node_id})
             return
 
-        self._start_election(f"ELECTION_FROM_{sender_id}")
+        # Cuộc bầu chọn tiếp theo chờ ANSWER tới ELECTION_ANSWER_TIMEOUT, nên chạy
+        # ở luồng riêng: gọi trực tiếp sẽ chặn luôn luồng đang đọc socket này và
+        # làm nghẽn các gói tin kế tiếp từ cùng một thành viên.
+        threading.Thread(
+            target=self._start_election,
+            args=(f"ELECTION_FROM_{sender_id}",),
+            daemon=True,
+        ).start()
 
     def _on_answer(self, sender_id: Optional[int]) -> None:
         """Ghi nhận một node ID lớn hơn còn sống trong cuộc bầu cử hiện tại."""
@@ -396,15 +441,6 @@ class Bully:
         Chỉ chấp nhận node có ID lớn hơn mình (ID lớn hơn thắng).
         """
         if sender_id is None or sender_id <= self.node_id:
-            return
-
-        if self._stopped:
-            # Node đã tắt cửa sổ nhưng vẫn còn gói tin tới; không nhận vai trò.
-            log_event(
-                self.node_id,
-                "IGNORE_AFTER_STOP",
-                f"Bỏ qua thông báo điều phối viên từ nút {sender_id}",
-            )
             return
 
         was_coordinator = self.state == "COORDINATOR"
@@ -425,8 +461,19 @@ class Bully:
         log_event(self.node_id, event, f"Điều phối viên hiện tại: nút {sender_id}")
 
     def _on_heartbeat(self, sender_id: Optional[int], conn: ClientConnection) -> None:
-        """Node phụ trả HEARTBEAT_ACK và ghi nhận coordinator còn sống."""
-        if sender_id is None or self.state == "COORDINATOR":
+        """Node phụ trả HEARTBEAT_ACK và ghi nhận coordinator còn sống.
+
+        HEARTBEAT chỉ do node đang tự nhận là coordinator gửi, nên nó cũng là
+        bằng chứng "node ID cao hơn đang điều phối". Dùng nó để nhường/theo khi
+        công bố COORDINATOR một lần đã bị gửi lúc chưa phát hiện thành viên nào,
+        và không lấy nhịp tim của node khác để gỡ nhầm cho coordinator đang theo.
+        """
+        if sender_id is None or sender_id <= self.node_id:
+            return
+
+        if sender_id != self.coordinator_id:
+            if self.state == "COORDINATOR" or self.coordinator_id is None:
+                self._on_coordinator_announce(sender_id)
             return
 
         self._last_coordinator_seen = time.monotonic()
