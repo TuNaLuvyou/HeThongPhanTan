@@ -4,6 +4,17 @@ Hệ thống Quỹ chung Phân tán áp dụng giải thuật Bully và cơ ch�
 
 ---
 
+## Thành viên thực hiện
+
+| STT | Họ và tên | MSSV | Vai trò | Hệ điều hành |
+| --- | --- | --- | --- | --- |
+| 1 | Trần Hoàng Đạt | N23DCCN009 | Nhóm trưởng | macOS |
+| 2 | Phạm Văn Đoàn | N23DCCN010 | Thành viên | Windows |
+| 3 | Sang Xuân Hùng | N23DCCN159 | Thành viên | macOS |
+| 4 | Trần Trường Thuận | N23DCCN060 | Thành viên | Linux |
+| 5 | Lê Huy Trường | N23DCCN064 | Thành viên | Windows |
+| 6 | Đặng Văn Thế | N23DCCN058 | Thành viên | Linux |
+
 ## 1. Mô tả bài toán
 Quỹ dùng chung phân tán giữa 6 máy trạm, áp dụng giải thuật Bully (bầu chọn coordinator) và loại trừ tương hỗ tập trung (coordinator cấp quyền truy cập số dư lưu trong DB).
 Trỏ tới thư mục `docs/` để xem chi tiết.
