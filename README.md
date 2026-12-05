@@ -4,6 +4,17 @@ Hệ thống Quỹ chung Phân tán áp dụng giải thuật Bully và cơ ch�
 
 ---
 
+## Thành viên thực hiện
+
+| STT | Vai trò | Hệ điều hành | Họ tên | File phụ trách | Nhiệm vụ |
+|:---:|---|---|---|---|---|
+| 1 | Trưởng nhóm | macOS ARM | Trần Hoàng Đạt (N23DCCN009) | main.py, docs/, repo Git | Quản lý repo Git, thiết kế gói tin JSON (ghi vào docs/TECHS.md), lập trình main.py, tích hợp hệ thống. |
+| 2 | Thành viên 2 | macOS ARM | Sang Xuân Hùng (N23DCCN159) | core/bully.py | Lập trình giải thuật Bully (ELECTION, ANSWER, COORDINATOR, heartbeat, phát hiện coordinator lỗi). |
+| 3 | Thành viên 3 | Linux 1 | Trần Trường Thuận (N23DCCN060) | core/network.py | Lập trình tầng mạng Socket TCP (bind port theo ID, gửi/nhận JSON). |
+| 4 | Thành viên 4 | Linux 2 | Đặng Văn Thế (N23DCCN058) | core/bank_service.py, db/schema.sql, config.json | Lập trình Quỹ chung, truy cập DB và cơ chế khoá loại trừ tương hỗ; quản lý IP/cấu hình mạng (ZeroTier). |
+| 5 | Thành viên 5 | Windows 1 | Phạm Văn Đoàn (N23DCCN010) | ui/app_window.py | Lập trình giao diện Desktop Tkinter. |
+| 6 | Thành viên 6 | Windows 2 | Lê Huy Trường (N23DCCN064) | (kịch bản test, log, báo cáo) | Xây dựng kịch bản kiểm thử demo, thu thập log, viết báo cáo đồ án. |
+
 ## 1. Mô tả bài toán
 Quỹ dùng chung phân tán giữa 6 máy trạm, áp dụng giải thuật Bully (bầu chọn coordinator) và loại trừ tương hỗ tập trung (coordinator cấp quyền truy cập số dư lưu trong DB).
 Trỏ tới thư mục `docs/` để xem chi tiết.
@@ -107,14 +118,5 @@ requirements.txt  Thư viện cần cài
 
 `venv/` là môi trường Python cục bộ. `logs/` và `__pycache__/` tự tạo lại khi chạy, được bỏ qua trong Git và có thể dọn khi không cần dữ liệu cũ. Script tạo PR, nội dung PR cũ và script smoke UI tạm trong `logs/` đã được dọn; các lệnh chạy ứng dụng và unittest không phụ thuộc các file này.
 
-## 4. Phân công thành viên
 
-| STT | Vai trò | Hệ điều hành | Họ tên | File phụ trách | Nhiệm vụ |
-|:---:|---|---|---|---|---|
-| 1 | Trưởng nhóm | macOS ARM | Trần Hoàng Đạt (N23DCCN009) | main.py, docs/, repo Git | Quản lý repo Git, thiết kế gói tin JSON (ghi vào docs/TECHS.md), lập trình main.py, tích hợp hệ thống. |
-| 2 | Thành viên 2 | macOS ARM | Sang Xuân Hùng (N23DCCN159) | core/bully.py | Lập trình giải thuật Bully (ELECTION, ANSWER, COORDINATOR, heartbeat, phát hiện coordinator lỗi). |
-| 3 | Thành viên 3 | Linux 1 | Trần Trường Thuận (N23DCCN060) | core/network.py | Lập trình tầng mạng Socket TCP (bind port theo ID, gửi/nhận JSON). |
-| 4 | Thành viên 4 | Linux 2 | Đặng Văn Thế (N23DCCN058) | core/bank_service.py, db/schema.sql, config.json | Lập trình Quỹ chung, truy cập DB và cơ chế khoá loại trừ tương hỗ; quản lý IP/cấu hình mạng (ZeroTier). |
-| 5 | Thành viên 5 | Windows 1 | Phạm Văn Đoàn (N23DCCN010) | ui/app_window.py | Lập trình giao diện Desktop Tkinter. |
-| 6 | Thành viên 6 | Windows 2 | Lê Huy Trường (N23DCCN064) | (kịch bản test, log, báo cáo) | Xây dựng kịch bản kiểm thử demo, thu thập log, viết báo cáo đồ án. |
 
