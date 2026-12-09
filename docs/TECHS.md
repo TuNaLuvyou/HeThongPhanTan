@@ -101,7 +101,7 @@
 - Tkinter/ttk, theme `clam`, dùng phông hệ thống; không thêm thư viện giao diện bên ngoài.
 - Bố cục hai cột: nhật ký cuộn dọc bên trái; số dư, vai trò/điều phối viên, nhập số tiền và đếm ngược bên phải. Thời điểm cập nhật số dư là lúc giao diện nhận kết quả đọc DB, không phải thời gian commit giao dịch.
 - Luồng nền chỉ gửi sự kiện qua `post_event()`; Tkinter xử lý hàng đợi ở luồng chính.
-- Nhật ký giao diện có giờ và màu theo thông báo. Log file `logs/node_<id>.log` lưu UTF-8, log terminal dùng UTF-8 để tránh lỗi mã hoá tiếng Việt trên Windows.
+- Nhật ký giao diện (**Nhật ký hoạt động**) có giờ và màu theo thông báo (chỉ nhận các sự kiện qua `NodeRuntime._ui_log()`, trong khi `log_event()` ghi ra terminal và file). Log file `logs/node_<id>.log` lưu UTF-8, log terminal dùng UTF-8 để tránh lỗi mã hoá tiếng Việt trên Windows. Riêng `BankService.reset_lock()` ghi `ACCESS_RESET` với `node_id=-1` nên phát sinh thêm file `logs/node_-1.log`.
 - Khi nhận `JOIN` hoặc `JOIN_ACK` hợp lệ, cả hai phía ghi lên nhật ký giao diện thông báo kết nối kèm ID, IP và port của thành viên. Log này được tạo từ bắt tay thực tế, không chỉ từ việc có IP trong cấu hình.
 - Thư mục `logs/` và file log được tự tạo khi có sự kiện; không cần giữ trong cây mã nguồn. Cache `__pycache__/` do Python tự tạo. Cả cache, log và môi trường `venv/` được bỏ qua trong Git.
 - Hướng dẫn và giới hạn kiểm thử nằm trong [TESTING.md](TESTING.md).

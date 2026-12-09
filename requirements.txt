@@ -19,5 +19,5 @@ psycopg2-binary==2.9.13
 # - Bộ test (tests/) chạy bằng unittest có sẵn:
 #     python -m unittest discover -s tests
 #   nên không cần pytest hay thư viện test nào khác.
-# - Chọn psycopg2-binary hay psycopg 3 vẫn là mục CẦN CHỐT 133.f trong docs/TECHS.md;
+# - Chọn psycopg2-binary hay psycopg 3 vẫn là mục 9f (CẦN CHỐT) trong docs/TECHS.md;
 #   file này giữ psycopg2 theo code hiện tại, đừng đổi một chiều.

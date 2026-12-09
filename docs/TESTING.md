@@ -66,7 +66,7 @@ Gọi số dư trước khi thử là `B`. Dùng giá trị thực tế trong DB
 | Node 2 rút 50000 | Nếu đủ tiền, DB còn `B + 50000` và có một bản ghi WITHDRAW |
 | Hai máy cùng nạp 100000 và 200000 | Xin quyền lần lượt; tổng số dư tăng 300000, có đủ hai giao dịch |
 | Bấm nạp/rút, rồi bấm giao dịch ở node khác trong 3 giây | Node được cấp quyền hiển thị đếm ngược; node còn lại hiện xếp hàng. Sau giao dịch đầu, node kế tiếp mới bắt đầu đếm. Hai nút trên mỗi node được mở lại khi giao dịch của node đó kết thúc |
-| Nhập 0, số âm hoặc chữ | Giao diện từ chối, không ghi giao dịch |
+| Nhập 0, số âm hoặc chữ | Ô nhập tiền (`_format_amount_entry`) tự lọc bỏ chữ và dấu `-` ngay khi gõ; bấm Nạp/Rút khi ô trống hoặc giá trị `0` sẽ hiện hộp thoại lỗi (`messagebox.showerror`), không ghi giao dịch |
 | Rút vượt số dư | Giao dịch bị từ chối; vẫn trả khoá để giao dịch tiếp theo chạy được |
 | Để ứng dụng rảnh hơn 5 giây, sau đó giao dịch | Luồng nhận TCP vẫn hoạt động, máy khác nhận được thông báo số dư |
 | Đóng node 2 khi không có giao dịch đang chạy | Node 0 phát hiện mất điều phối viên và bầu lại; khi ổn định, node 0 làm điều phối viên |

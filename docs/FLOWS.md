@@ -47,7 +47,7 @@ Sau giao dịch thành công và trả khoá, nút gửi `BALANCE_CHANGED` tới
 
 ## 5. Rút vượt số dư
 1. Sau khi nhận quyền và đọc số dư từ DB, phát hiện số dư không đủ.
-2. Từ chối giao dịch, hiển thị báo lỗi trên UI.
+2. Từ chối giao dịch ngay sau khi đọc số dư (bỏ qua 3 giây đếm ngược mô phỏng), ghi log `WITHDRAW_REJECT` và hiển thị báo lỗi trên UI.
 3. Vẫn gửi `RELEASE` về cho coordinator để giải phóng khoá.
 
 ## 6. Node giữ quyền bị crash và đổi coordinator giữa chừng

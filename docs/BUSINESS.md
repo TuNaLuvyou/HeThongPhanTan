@@ -20,13 +20,13 @@
 - Trong giao dịch nạp/rút, node phải được coordinator cấp quyền trước khi đọc, tính và ghi số dư. Đọc số dư chỉ để hiển thị trên giao diện không xin khoá và không thay đổi quỹ.
 
 ## 4. Chức năng cho người dùng
-- **Xem trạng thái node**: Vai trò (Node bình thường / Coordinator), ID coordinator hiện tại, tự động cập nhật.
+- **Xem trạng thái node**: Vai trò (`Nút bình thường` / `Điều phối viên`), ID điều phối viên hiện tại, tự động cập nhật.
 - **Nạp tiền**: Gửi yêu cầu xin quyền và nạp tiền vào quỹ.
 - **Rút tiền**: Gửi yêu cầu xin quyền và rút tiền từ quỹ.
-- **Xem History Log**: Theo dõi tiến trình bầu chọn, xin/được cấp/trả quyền, và các giao dịch.
+- **Xem Nhật ký hoạt động**: Theo dõi kết nối thành viên, xin/được cấp/trả quyền và các giao dịch trên khung **Nhật ký hoạt động** của giao diện (`NodeRuntime._ui_log()`). Các sự kiện bầu chọn Bully (`ELECTION_START`, `BECOME_COORDINATOR`, `STEP_DOWN`, `COORDINATOR_FAIL`...) được `log_event()` ghi ra terminal và file `logs/node_<id>.log`, không hiện từng dòng trên UI.
 - **Đồng bộ số dư giữa các máy**: sau giao dịch thành công, node thông báo để các node khác đọc lại số dư từ DB. Node không nhận được thông báo có thể còn hiển thị số dư cũ; khi mở lại ứng dụng sẽ đọc số dư hiện tại.
 - **Giao diện tối giản bằng tiếng Việt**: số dư được làm nổi bật, hiển thị vai trò và điều phối viên; nhật ký có thời gian và màu phân biệt thành công/lỗi.
-- **Quan sát giao dịch**: sau khi được cấp quyền và đọc số dư, nạp/rút có thời gian mô phỏng 3 giây với đếm ngược trên giao diện. Node khác có thể xin quyền và thấy trạng thái xếp hàng; node đang giao dịch không nhận thêm thao tác nạp/rút tới khi hoàn tất.
+- **Quan sát giao dịch**: sau khi được cấp quyền và đọc số dư, nạp/rút hợp lệ có thời gian mô phỏng 3 giây với đếm ngược trên giao diện (riêng rút vượt số dư bị từ chối ngay sau khi đọc số dư, bỏ qua 3 giây đếm ngược rồi vẫn gửi `RELEASE` trả khoá). Node khác có thể xin quyền và thấy trạng thái xếp hàng; node đang giao dịch không nhận thêm thao tác nạp/rút tới khi hoàn tất.
 
 ## 5. Quy tắc nghiệp vụ
 - **Kiểm tra số dư**: Không rút vượt quá số dư hiện có.
@@ -37,7 +37,7 @@
 
 ## 6. Khi Coordinator lỗi
 - Hệ thống tự phát hiện và bầu coordinator mới bằng giải thuật Bully.
-- Người dùng thấy thông báo trên giao diện.
+- Trên giao diện, khung **Nhật ký hoạt động** hiển thị thông báo khi gửi `REQUEST` thất bại/quá hạn phản hồi hoặc khi đơn xin quyền đang chờ bị huỷ do đổi điều phối viên; còn khi node đang rảnh mà watchdog phát hiện `COORDINATOR_FAIL`, sự kiện được ghi ra terminal/file `logs/node_<id>.log` và giao diện tự động cập nhật thẻ Vai trò / Điều phối viên.
 - Khi đổi coordinator, đơn xin quyền đang chờ bị huỷ và người dùng cần bấm lại. Bầu lại coordinator chưa giải quyết đầy đủ giao dịch đang chạy hoặc node giữ quyền bị crash; xem [giới hạn kiểm thử](TESTING.md#5-giới-hạn-cần-ghi-nhận).
 
 ## 7. Ngoài phạm vi
