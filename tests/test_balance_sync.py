@@ -8,11 +8,7 @@ from unittest import mock
 import core.bank_service as bank_module
 from core.bank_service import BankService
 from core.network import ClientConnection, NetworkServer
-from main import NodeRuntime
-from test_lock_flow import (
-    CONFIG, Cluster, FakeAppWindow, FakeBank, FakeBully, FakeRoot,
-    FakeServer, _Node, wait_until,
-)
+from test_lock_flow import Cluster, wait_until
 
 
 class BalanceSyncTest(unittest.TestCase):
@@ -21,18 +17,11 @@ class BalanceSyncTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.cluster = Cluster()
-        self.runtimes = {}
         # Tạo runtime trực tiếp để test không để lại các vòng periodic nền.
-        for node_id in (3, 4, 5):
-            server = FakeServer(node_id, self.cluster)
-            app = FakeAppWindow(FakeRoot(), node_id)
-            bank = FakeBank()
-            bully = FakeBully(server, node_id, coordinator=5)
-            runtime = NodeRuntime(FakeRoot(), node_id, CONFIG, server, app, bank, bully,
-                                  transaction_delay=0)
-            server.set_message_handler(runtime.on_message)
-            self.runtimes[node_id] = runtime
-            self.cluster.nodes[node_id] = _Node(node_id, server, app, bank, bully)
+        self.runtimes = {
+            node_id: self.cluster.add_runtime(node_id, coordinator=5)
+            for node_id in (3, 4, 5)
+        }
 
     def test_successful_deposit_and_withdraw_refresh_other_nodes_after_release(self):
         sender = self.runtimes[3]
@@ -44,6 +33,7 @@ class BalanceSyncTest(unittest.TestCase):
                 coordinator.bank._lock_holder = 3
                 receiver = self.runtimes[4]
                 receiver.app.events.clear()
+                receiver.server.sent.clear()
                 sender.server.sent.clear()
                 original_send = sender.server.send
 
@@ -63,7 +53,9 @@ class BalanceSyncTest(unittest.TestCase):
                 targets = [peer for peer, payload in sender.server.sent
                            if payload["type"] == "BALANCE_CHANGED"]
                 self.assertEqual([4, 5], targets)
-                self.assertEqual([], receiver.server.sent)  # Không phát lại thông báo.
+                self.assertFalse(
+                    any(p.get("type") == "BALANCE_CHANGED" for _, p in receiver.server.sent)
+                )  # Không phát lại thông báo số dư.
 
     def test_rejected_or_failed_transaction_does_not_broadcast(self):
         sender = self.runtimes[3]
@@ -90,18 +82,27 @@ class BalanceSyncTest(unittest.TestCase):
     def test_unknown_sender_cannot_trigger_refresh(self):
         receiver = self.runtimes[4]
         with mock.patch.object(receiver, "refresh_balance_async") as refresh:
-            receiver.on_message(4, {"type": "BALANCE_CHANGED", "from": 99}, 99, None)
+            receiver.on_message({"type": "BALANCE_CHANGED", "from": 99}, 99, None)
             refresh.assert_not_called()
 
     def test_notification_retries_connection_once(self):
-        sender = self.runtimes[3]
-        sender.config = {"nodes": [{"id": 3}, {"id": 4}]}
-        with mock.patch.object(sender.server, "send", side_effect=[False, True]) as send, \
-                mock.patch.object(sender.server, "peer_ids", return_value=[4]), \
-                mock.patch.object(sender.server, "connect_to_peer", return_value=True) as connect:
-            sender._broadcast_balance_changed()
+        server = NetworkServer(3, "127.0.0.1", 0)
+        stale_conn = mock.Mock()
+        stale_conn.send.return_value = False
+        fresh_conn = mock.Mock()
+        fresh_conn.send.return_value = True
+        server._clients[4] = stale_conn
+
+        def reconnect(peer_id):
+            server._clients[peer_id] = fresh_conn
+            return True
+
+        payload = {"type": "BALANCE_CHANGED", "from": 3}
+        with mock.patch.object(server, "connect_to_peer", side_effect=reconnect) as connect:
+            self.assertTrue(server.send(4, payload))
         connect.assert_called_once_with(4)
-        self.assertEqual(2, send.call_count)
+        stale_conn.send.assert_called_once_with(payload)
+        fresh_conn.send.assert_called_once_with(payload)
 
 
 class BalanceReadTest(unittest.TestCase):
@@ -122,7 +123,7 @@ class IdleConnectionTest(unittest.TestCase):
     def test_stopping_server_closes_idle_incoming_connection(self):
         reader, writer = socket.socketpair()
         self.addCleanup(writer.close)
-        conn = ClientConnection(("local", 0), timeout=0.02)
+        conn = ClientConnection(timeout=0.02)
         conn.attach(reader)
         server = NetworkServer(0, "127.0.0.1", 0)
         server._running = True
@@ -137,7 +138,7 @@ class IdleConnectionTest(unittest.TestCase):
 
     def test_message_is_received_after_idle_timeout(self):
         reader, writer = socket.socketpair()
-        conn = ClientConnection(("local", 0), timeout=0.02)
+        conn = ClientConnection(timeout=0.02)
         conn.attach(reader)
         self.addCleanup(conn.close)
         self.addCleanup(writer.close)

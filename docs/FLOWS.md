@@ -3,7 +3,7 @@
 ## 1. Khởi động node
 1. Đọc tham số `--id` và cấu hình từ `config.json`.
 2. Tự bind port của mình theo cấu hình.
-3. Bật Bully ngay. Chưa biết thành viên nào thì tự làm coordinator ngay, không chờ 5 giây và không chờ kết nối TCP hoàn tất.
+3. Bật vòng canh nền Bully ngay (khởi đầu ở trạng thái `IDLE`, `coordinator_id = None`), không chờ kết nối TCP hoàn tất và không tự bầu ngay khi khởi động. Bầu chọn chỉ chạy khi phát hiện thành viên kết nối (`PEER_JOINED`) hoặc khi hết `COORDINATOR_SILENCE_TIMEOUT` (6 giây) mà vẫn chưa có điều phối viên (`WATCHDOG`).
 4. Tự mở TCP tới các IP/port peer trong `config.json`, mỗi peer một worker nền. Peer chưa mở hoặc mất kết nối được thử lại sau 5 giây; peer đang kết nối được bỏ qua. Không cần `--join`. Khi TCP nối được, tự trao `JOIN`/`JOIN_ACK` (ID, IP, port của mình và các thành viên đã biết).
 5. Từ các địa chỉ được giới thiệu, kết nối tới các thành viên khác. Coordinator gặp ID thấp hơn gửi `COORDINATOR`; gặp ID cao hơn gửi `ELECTION` để node đó công bố/bầu chọn. Node thường chỉ yêu cầu bầu chọn khi chưa biết coordinator hoặc gặp ID cao hơn coordinator, không huỷ đơn chờ chỉ vì có node ID thấp hơn gia nhập.
 6. Bầu chọn và heartbeat dùng danh sách thành viên đã phát hiện trong lúc chạy; địa chỉ trong cấu hình là đầu mối kết nối, không phải bằng chứng online. Node mở sau được nhận biết qua worker thử lại và bắt tay, không cần khởi động lại các node cũ.
@@ -26,7 +26,7 @@ Khi nhận gói tin đầu tiên có trường `from`, server lưu kết nối n
 9. Khi đã theo một coordinator ID cao hơn, bỏ qua công bố ID thấp đến trễ từ vòng gia nhập trước. Khi watchdog thực sự bầu lại, coordinator cũ được xoá để có thể nhận node ID thấp hơn thay thế.
 
 ## 3. Node ID cao hơn tham gia mạng
-1. Node mới mở với `--id`, TCP tự kết nối các địa chỉ trong cấu hình ở nền. Các node trao địa chỉ, so ID và thống nhất coordinator có ID lớn nhất trong nhóm. Không có thành viên ID cao hơn thì tự làm coordinator ngay; nếu có, gửi `ELECTION` và chờ tối đa 5 giây để nhận `ANSWER`.
+1. Node mới mở với `--id`, TCP tự kết nối các địa chỉ trong cấu hình ở nền. Khi bắt tay `JOIN`/`JOIN_ACK` phát hiện peer (hoặc sau 6 giây chưa có coordinator), Bully chạy bầu chọn: các node trao địa chỉ, so ID và thống nhất coordinator có ID lớn nhất trong nhóm. Trong cuộc bầu chọn, nếu không có thành viên ID cao hơn thì tự làm coordinator ngay; nếu có, gửi `ELECTION` và chờ tối đa 5 giây để nhận `ANSWER`.
 2. Coordinator cũ nhận `COORDINATOR` từ node có ID lớn hơn thì hạ vai trò xuống thành node bình thường (ghi log `STEP_DOWN`) và xoá trạng thái khoá: node giữ quyền + hàng đợi FIFO bị đặt về rỗng (`BankService.reset_lock()`, log `ACCESS_RESET`) vì hàng đợi cũ không còn ai trả lời. Coordinator mới bắt đầu với hàng đợi trống.
 3. Ngược lại, coordinator đang tại vị nhận `ELECTION` từ node ID thấp hơn thì KHÔNG hạ vai trò: trả `ANSWER` + `COORDINATOR` cho node kia theo lại (TECHS mục 6, FLOWS mục 2.4).
 4. Đơn xin quyền còn treo ở coordinator cũ: node đang chờ phát hiện đổi coordinator thì đơn bị huỷ và UI báo bấm lại; việc tự động gửi lại `REQUEST` cho coordinator mới CHƯA có — còn chờ chốt ở TECHS mục 9d.
@@ -41,13 +41,13 @@ Khi nhận gói tin đầu tiên có trường `from`, server lưu kết nối n
 6. Coordinator nhận `RELEASE`, bỏ node giữ quyền và cấp `GRANT` cho node kế tiếp trong hàng đợi FIFO.
 7. Trường hợp node giữ quyền crash mà không gửi `RELEASE`: code hiện chưa thu hồi khoá — các node đã nhận `QUEUED` chờ vô hạn (CẦN CHỐT, xem TECHS mục 9c).
 
-Sau giao dịch thành công và trả khoá, nút gửi `BALANCE_CHANGED` tới các nút khác. Nút nhận đọc lại số dư từ DB trong luồng nền, rồi cập nhật giao diện qua hàng đợi. Giao dịch thất bại không gửi thông báo; các nút nhận không gửi tiếp thông báo này.
+Sau giao dịch thành công và trả khoá, nút gửi `BALANCE_CHANGED` tới các nút khác. Nút nhận đọc lại số dư từ DB trong luồng nền, rồi cập nhật giao diện qua hàng đợi. Giao dịch thất bại không gửi thông báo; các nút nhận không gửi tiếp `BALANCE_CHANGED`. Ngoài ra, các dòng nhật ký qua `NodeRuntime._ui_log()` cũng được gắn `[Nút <id>]` và gửi qua gói tin `ACTIVITY_LOG` tới các peer đang kết nối (nút nhận chỉ hiển thị lên UI, không gửi tiếp).
 
-> **Lưu ý cho luồng 4**: Code dùng trình tự đọc, tính, chờ mô phỏng, ghi giá trị đã tính; không dùng UPDATE kiểu `balance = balance + x`. Thời gian chờ lấy từ `TRANSACTION_DELAY` trong `main.py`; mặc định 3 giây, đặt 0 để tắt. Chờ chạy trong worker, không chặn Tkinter, heartbeat hoặc mutex quản lý FIFO. Chưa có công tắc tắt điều phối.
+> **Lưu ý cho luồng 4**: Code dùng trình tự đọc, tính, chờ mô phỏng, ghi giá trị đã tính; không dùng UPDATE kiểu `balance = balance + x`. Thời gian chờ lấy từ `TRANSACTION_DELAY` trong `main.py`; mặc định 5 giây, đặt 0 để tắt. Chờ chạy trong worker, không chặn Tkinter, heartbeat hoặc mutex quản lý FIFO. Chưa có công tắc tắt điều phối.
 
 ## 5. Rút vượt số dư
 1. Sau khi nhận quyền và đọc số dư từ DB, phát hiện số dư không đủ.
-2. Từ chối giao dịch ngay sau khi đọc số dư (bỏ qua 3 giây đếm ngược mô phỏng), ghi log `WITHDRAW_REJECT` và hiển thị báo lỗi trên UI.
+2. Từ chối giao dịch ngay sau khi đọc số dư (bỏ qua 5 giây đếm ngược mô phỏng), ghi log `WITHDRAW_REJECT` và hiển thị báo lỗi trên UI.
 3. Vẫn gửi `RELEASE` về cho coordinator để giải phóng khoá.
 
 ## 6. Node giữ quyền bị crash và đổi coordinator giữa chừng

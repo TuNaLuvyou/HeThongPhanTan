@@ -23,7 +23,7 @@
 
 ## 6. Quy định ghi Log
 - Mỗi sự kiện một dòng gồm: thời gian, ID node, sự kiện.
-- `log_event()` (`core/network.py`) ghi đồng thời ra terminal và file `logs/node_<id>.log`. Chỉ các thông báo đi qua `NodeRuntime._ui_log()` (`main.py`) mới ghi thêm lên khung **Nhật ký hoạt động** trên giao diện; các sự kiện bầu chọn trong `core/bully.py` chỉ ghi ra terminal và file log.
+- `log_event()` (`core/network.py`) ghi đồng thời ra terminal và file `logs/node_<id>.log`. Khung **Nhật ký hoạt động** trên giao diện nhận các thông báo cục bộ qua `NodeRuntime._ui_log()` (`main.py`, tự gắn `[Nút <id>]` và broadcast `ACTIVITY_LOG` tới các peer đang kết nối), cùng thông báo khởi động node và tin `ACTIVITY_LOG` từ peer qua `app.post_event("log", ...)`; các sự kiện bầu chọn trong `core/bully.py` chỉ ghi ra terminal và file log.
 
 ## 7. Quy trình Git
 - Tạo nhánh theo từng module: `feature/bully`, `feature/network`, `feature/bank`, `feature/ui`.

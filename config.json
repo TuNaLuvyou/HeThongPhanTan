@@ -1,41 +1,34 @@
 {
-  "shared_balance_initial": 10000000,
   "nodes": [
     {
       "id": 0,
       "ip": "10.130.28.217",
-      "port": 3000,
-      "os": "Windows"
+      "port": 3000
     },
     {
       "id": 1,
       "ip": "127.0.0.1",
-      "port": 3001,
-      "os": "Windows"
+      "port": 3001
     },
     {
       "id": 2,
       "ip": "10.130.28.199",
-      "port": 3002,
-      "os": "macOS ARM"
+      "port": 3002
     },
     {
       "id": 3,
       "ip": "127.0.0.1",
-      "port": 3003,
-      "os": "macOS ARM"
+      "port": 3003
     },
     {
       "id": 4,
       "ip": "127.0.0.1",
-      "port": 3004,
-      "os": "Linux"
+      "port": 3004
     },
     {
       "id": 5,
       "ip": "127.0.0.1",
-      "port": 3005,
-      "os": "Linux"
+      "port": 3005
     }
   ]
 }
