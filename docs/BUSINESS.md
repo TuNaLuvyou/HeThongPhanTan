@@ -26,7 +26,7 @@
 - **Xem Nhật ký hoạt động**: Theo dõi kết nối thành viên, xin/được cấp/trả quyền và các giao dịch trên khung **Nhật ký hoạt động** của giao diện (`NodeRuntime._ui_log()`). Mỗi dòng nhật ký gắn tiền tố `[Nút <id>]` và được gửi (`ACTIVITY_LOG`) tới các peer đang kết nối để các node cùng quan sát hoạt động của nhau. Các sự kiện bầu chọn Bully (`ELECTION_START`, `BECOME_COORDINATOR`, `STEP_DOWN`, `COORDINATOR_FAIL`...) được `log_event()` ghi ra terminal và file `logs/node_<id>.log`, không hiện từng dòng trên UI.
 - **Đồng bộ số dư giữa các máy**: sau giao dịch thành công, node thông báo để các node khác đọc lại số dư từ DB. Node không nhận được thông báo có thể còn hiển thị số dư cũ; khi mở lại ứng dụng sẽ đọc số dư hiện tại.
 - **Giao diện tối giản bằng tiếng Việt**: số dư được làm nổi bật, hiển thị vai trò và điều phối viên; nhật ký có thời gian và màu phân biệt thành công/lỗi.
-- **Quan sát giao dịch**: sau khi được cấp quyền và đọc số dư, nạp/rút hợp lệ có thời gian mô phỏng 3 giây với đếm ngược trên giao diện (riêng rút vượt số dư bị từ chối ngay sau khi đọc số dư, bỏ qua 3 giây đếm ngược rồi vẫn gửi `RELEASE` trả khoá). Node khác có thể xin quyền và thấy trạng thái xếp hàng; node đang giao dịch không nhận thêm thao tác nạp/rút tới khi hoàn tất.
+- **Quan sát giao dịch**: sau khi được cấp quyền và đọc số dư, nạp/rút hợp lệ có thời gian mô phỏng 5 giây với đếm ngược trên giao diện (riêng rút vượt số dư bị từ chối ngay sau khi đọc số dư, bỏ qua 5 giây đếm ngược rồi vẫn gửi `RELEASE` trả khoá). Node khác có thể xin quyền và thấy trạng thái xếp hàng; node đang giao dịch không nhận thêm thao tác nạp/rút tới khi hoàn tất.
 
 ## 5. Quy tắc nghiệp vụ
 - **Kiểm tra số dư**: Không rút vượt quá số dư hiện có.

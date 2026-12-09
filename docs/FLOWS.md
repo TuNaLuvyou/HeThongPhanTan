@@ -43,11 +43,11 @@ Khi nhận gói tin đầu tiên có trường `from`, server lưu kết nối n
 
 Sau giao dịch thành công và trả khoá, nút gửi `BALANCE_CHANGED` tới các nút khác. Nút nhận đọc lại số dư từ DB trong luồng nền, rồi cập nhật giao diện qua hàng đợi. Giao dịch thất bại không gửi thông báo; các nút nhận không gửi tiếp `BALANCE_CHANGED`. Ngoài ra, các dòng nhật ký qua `NodeRuntime._ui_log()` cũng được gắn `[Nút <id>]` và gửi qua gói tin `ACTIVITY_LOG` tới các peer đang kết nối (nút nhận chỉ hiển thị lên UI, không gửi tiếp).
 
-> **Lưu ý cho luồng 4**: Code dùng trình tự đọc, tính, chờ mô phỏng, ghi giá trị đã tính; không dùng UPDATE kiểu `balance = balance + x`. Thời gian chờ lấy từ `TRANSACTION_DELAY` trong `main.py`; mặc định 3 giây, đặt 0 để tắt. Chờ chạy trong worker, không chặn Tkinter, heartbeat hoặc mutex quản lý FIFO. Chưa có công tắc tắt điều phối.
+> **Lưu ý cho luồng 4**: Code dùng trình tự đọc, tính, chờ mô phỏng, ghi giá trị đã tính; không dùng UPDATE kiểu `balance = balance + x`. Thời gian chờ lấy từ `TRANSACTION_DELAY` trong `main.py`; mặc định 5 giây, đặt 0 để tắt. Chờ chạy trong worker, không chặn Tkinter, heartbeat hoặc mutex quản lý FIFO. Chưa có công tắc tắt điều phối.
 
 ## 5. Rút vượt số dư
 1. Sau khi nhận quyền và đọc số dư từ DB, phát hiện số dư không đủ.
-2. Từ chối giao dịch ngay sau khi đọc số dư (bỏ qua 3 giây đếm ngược mô phỏng), ghi log `WITHDRAW_REJECT` và hiển thị báo lỗi trên UI.
+2. Từ chối giao dịch ngay sau khi đọc số dư (bỏ qua 5 giây đếm ngược mô phỏng), ghi log `WITHDRAW_REJECT` và hiển thị báo lỗi trên UI.
 3. Vẫn gửi `RELEASE` về cho coordinator để giải phóng khoá.
 
 ## 6. Node giữ quyền bị crash và đổi coordinator giữa chừng
