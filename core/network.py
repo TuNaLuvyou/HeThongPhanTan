@@ -41,31 +41,18 @@ if sys.stdout is not None and hasattr(sys.stdout, "reconfigure"):
 # Đọc cấu hình
 # ---------------------------------------------------------------------------
 
-def load_config() -> dict:
+def load_config(path: str = CONFIG_PATH) -> dict:
     """Đọc toàn bộ file config.json của dự án."""
-    with open(CONFIG_PATH, "r", encoding="utf-8") as config_file:
+    with open(path, "r", encoding="utf-8") as config_file:
         return json.load(config_file)
 
 
-def get_node_config(node_id: int) -> dict:
-    """Trả về phần cấu hình (ip, port, os) của một node theo id."""
-    config = load_config()
+def find_node_config(config: dict, node_id: int) -> Optional[dict]:
+    """Tìm phần cấu hình của node theo id. Trả về None nếu không có."""
     for node_config in config.get("nodes", []):
         if node_config.get("id") == node_id:
             return node_config
-    raise ValueError(f"Không tìm thấy nút {node_id} trong {CONFIG_PATH}")
-
-
-def get_host_by_id(node_id: int) -> str:
-    """Trả về địa chỉ IP của node theo id."""
-    node_config = get_node_config(node_id)
-    return node_config.get("ip", DEFAULT_HOST)
-
-
-def get_port_by_id(node_id: int) -> int:
-    """Trả về port của node theo id, mặc định tăng dần theo id."""
-    node_config = get_node_config(node_id)
-    return int(node_config.get("port", 3000 + node_id))
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -81,8 +68,6 @@ EVENT_LABELS = {
     "CLIENT_CONNECTED": "Đã kết nối",
     "CONNECT_FAILED": "Kết nối thất bại",
     "HANDLER_ERROR": "Lỗi xử lý gói tin",
-    "BULLY_START": "Khởi động bầu chọn Bully",
-    "BULLY_STOP": "Dừng bầu chọn Bully",
     "ELECTION_START": "Bắt đầu bầu chọn",
     "ELECTION_SEND_FAIL": "Không gửi được yêu cầu bầu chọn",
     "ELECTION_YIELD": "Nhường cho nút có ID cao hơn",
@@ -137,8 +122,7 @@ class ClientConnection:
     từ nhiều lần recv(), hoặc nhiều gói tin có thể đến chung một lần recv().
     """
 
-    def __init__(self, addr: tuple, timeout: float = 5.0):
-        self.addr = addr
+    def __init__(self, timeout: float = 5.0):
         self.timeout = timeout
         self._socket: Optional[socket.socket] = None
         self._buffer = b""
@@ -270,10 +254,6 @@ class NetworkServer:
                 "node": {"id": self.node_id, "ip": self.host, "port": self.port},
                 "peers": self._membership()}
 
-    def join(self, host: str, port: int) -> bool:
-        """Mở TCP và trao thông tin thành viên qua một địa chỉ cụ thể."""
-        return self._connect_address(host, port)
-
     def is_connected(self, peer_id: int) -> bool:
         """Cho worker nền biết có cần thử mở lại đường TCP tới peer không."""
         with self._lock:
@@ -293,8 +273,7 @@ class NetworkServer:
     def set_message_handler(self, handler: Callable) -> None:
         """Đăng ký hàm xử lý gói tin.
 
-        Hàm sẽ được gọi với bốn tham số: (node_id, message, peer_id, conn).
-        - node_id : id của node đang nhận.
+        Hàm sẽ được gọi với ba tham số: (message, peer_id, conn).
         - message : dict JSON vừa nhận.
         - peer_id : id node gửi, lấy từ trường `from` (None nếu không có).
         - conn    : ClientConnection dùng để nhận gói tin này.
@@ -365,7 +344,7 @@ class NetworkServer:
 
     def _open_connection(self, host: str, port: int, peer_id) -> bool:
 
-        conn = ClientConnection((host, port), timeout=self.timeout)
+        conn = ClientConnection(timeout=self.timeout)
         if not conn.connect(host, port):
             log_event(self.node_id, "CONNECT_FAILED", f"Không kết nối được tới {host}:{port}")
             return False
@@ -449,14 +428,13 @@ class NetworkServer:
         """Chờ và nhận kết nối mới từ các node khác."""
         while self._running:
             try:
-                self._server_socket.settimeout(1.0)
                 sock, addr = self._server_socket.accept()
             except socket.timeout:
                 continue
             except OSError:
                 break
 
-            conn = ClientConnection(addr, timeout=self.timeout)
+            conn = ClientConnection(timeout=self.timeout)
             conn.attach(sock)
             with self._lock:
                 if not self._running:
@@ -498,21 +476,14 @@ class NetworkServer:
                     except (TypeError, ValueError):
                         pass
 
-                if self._handler is None:
-                    # Bắt tay thành viên vẫn phải chạy: main.py mở cổng trước khi
-                    # kịp gắn handler. Bỏ qua JOIN ở đây thì hai phía không ai biết
-                    # địa chỉ của ai, mà TCP đang nối sẵn nên cũng không thử lại.
-                    try:
-                        if message.get("type") in ("JOIN", "JOIN_ACK"):
-                            self._handle_join(message, conn)
-                    except Exception as exc:
-                        log_event(self.node_id, "HANDLER_ERROR", str(exc))
-                    continue
-
+                # Bắt tay thành viên vẫn phải chạy: main.py mở cổng trước khi kịp gắn
+                # handler. Bỏ qua JOIN ở đây thì hai phía không ai biết địa chỉ của
+                # ai, mà TCP đang nối sẵn nên cũng không thử lại.
                 try:
                     if message.get("type") in ("JOIN", "JOIN_ACK"):
                         self._handle_join(message, conn)
-                    self._handler(self.node_id, message, peer_id, conn)
+                    if self._handler is not None:
+                        self._handler(message, peer_id, conn)
                 except Exception as exc:
                     log_event(self.node_id, "HANDLER_ERROR", str(exc))
         finally:
@@ -529,16 +500,13 @@ class NetworkServer:
 # Hàm tiện ích để main.py khởi động mạng
 # ---------------------------------------------------------------------------
 
-def start_node(node_id: int) -> Optional[NetworkServer]:
-    """Tạo và chạy NetworkServer của một node dựa trên config.json.
+def start_node(node_id: int, host: str, port: int) -> Optional[NetworkServer]:
+    """Tạo và chạy NetworkServer của một node tại (host, port).
 
     Trả về None nếu bind thất bại (port đã bị chiếm, hoặc IP trong config
     không phải IP của máy đang chạy). Người gọi phải dừng chương trình, nếu
     không node sẽ mở giao diện mà không ai kết nối được tới.
     """
-    host = get_host_by_id(node_id)
-    port = get_port_by_id(node_id)
-
     server = NetworkServer(node_id=node_id, host=host, port=port)
     if not server.start():
         log_event(node_id, "NODE_START_FAILED", f"Địa chỉ: {host}:{port}")

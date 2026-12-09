@@ -20,7 +20,7 @@ Trên macOS ngoài venv, thay `python` bằng `python3`.
 | `tests/test_concurrent_access.py` | 3 | Nhiều luồng xin quyền đồng thời chỉ cấp một node, giữ FIFO khi trả quyền đồng thời có yêu cầu mới, bỏ qua trả quyền sai người |
 | `tests/test_transaction_delay.py` | 7 | Nạp/rút đếm ngược trước khi ghi, thay đổi/tắt delay, đóng khi đang chờ, rút vượt số dư, FIFO hoạt động trong lúc delay, GRANT lặp và hai thao tác đồng thời |
 
-Kết quả đã kiểm tra trên Windows: **64 test thành công**. Bộ test không mở giao diện và không truy cập DB thật; test mạng dùng `socketpair()` và TCP localhost. Đếm ngược được kiểm tra bằng đồng hồ giả để không phải chờ 3 giây trong mỗi test; riêng kiểm thử giao diện Tkinter ẩn với DB giả lập đã xác nhận cả nạp/rút hiển thị đếm 3 → 2 → 1 → 0 và bật lại hai nút sau giao dịch. Chưa xác nhận Supabase và kết nối ứng dụng đầy đủ trên nhiều máy qua ZeroTier.
+Bộ test tự động gồm **64 test** (chạy bằng `python -m unittest discover -s tests`), không mở giao diện và không truy cập DB thật; test mạng dùng `socketpair()` và TCP localhost. Đếm ngược được kiểm tra bằng đồng hồ giả để không phải chờ 3 giây trong mỗi test; riêng kiểm thử giao diện Tkinter ẩn với DB giả lập đã xác nhận cả nạp/rút hiển thị đếm 3 → 2 → 1 → 0 và bật lại hai nút sau giao dịch. Chưa xác nhận Supabase và kết nối ứng dụng đầy đủ trên nhiều máy qua ZeroTier.
 
 ## 2. Điều kiện trước khi thử nhiều máy
 
@@ -60,7 +60,7 @@ Gọi số dư trước khi thử là `B`. Dùng giá trị thực tế trong DB
 
 | Thao tác | Kết quả mong đợi |
 |---|---|
-| Mở node 0 trước, sau đó mở node 2, mỗi máy chỉ dùng `--id` | Node 0 làm điều phối viên khi chạy riêng; TCP tự kết nối, hai phía hiện log kết nối, cả hai theo node 2 khi vai trò ổn định |
+| Mở node 0 trước, sau đó mở node 2, mỗi máy chỉ dùng `--id` | Node 0 khởi đầu ở trạng thái chờ (tự làm điều phối viên nếu chạy riêng quá 6 giây); TCP tự kết nối, hai phía hiện log kết nối `[Nút <id>]`, cả hai theo node 2 khi vai trò ổn định |
 | Mở node 2 trước, sau đó mở node 0, mỗi máy chỉ dùng `--id` | Node 0 tự kết nối và theo điều phối viên 2; máy cũ không cần khởi động lại |
 | Node 0 nạp 100000 | DB tăng thành `B + 100000`, có một bản ghi DEPOSIT; cả hai giao diện cập nhật khi nhận thông báo và đọc DB thành công |
 | Node 2 rút 50000 | Nếu đủ tiền, DB còn `B + 50000` và có một bản ghi WITHDRAW |
@@ -83,6 +83,6 @@ Gọi số dư trước khi thử là `B`. Dùng giá trị thực tế trong DB
 - Node giữ khoá crash trước khi trả quyền có thể làm hàng đợi chờ vô hạn; chưa có cơ chế thu hồi khoá.
 - Khi đổi điều phối viên, đơn đang chờ bị huỷ và cần bấm lại. Giao dịch đang thực thi trong lúc chuyển vai trò chưa có fencing/version bảo vệ.
 - Thông báo số dư thử gửi lại một lần nếu lần gửi đầu thất bại, không lưu để phát lại; chưa có đồng bộ bù cho mọi trường hợp mất kết nối. Thay đổi DB trực tiếp ngoài ứng dụng cũng không phát thông báo.
-- Worker TCP tự kết nối lại các peer cấu hình khi đường gửi mất. Hai coordinator tạm thời (node mở lại giữa cuộc bầu, công bố `COORDINATOR` gửi lúc chưa biết thành viên) được gom lại qua `ELECTION` gửi lại, bản tin `JOIN` và `HEARTBEAT`; chưa kiểm chứng bằng chia cắt mạng thật hoặc giao dịch đang chạy giữa lúc chuyển vai trò. Địa chỉ cấu hình sai làm các nhóm không nối được nhau thì vẫn tự bầu riêng.
+- Worker TCP tự kết nối lại các peer cấu hình khi đường gửi mất. Hai coordinator tạm thời (node chạy riêng quá 6 giây trước khi nối mạng, node mở lại giữa cuộc bầu, công bố `COORDINATOR` gửi lúc chưa biết thành viên) được gom lại qua `ELECTION` gửi lại, bản tin `JOIN` và `HEARTBEAT`; chưa kiểm chứng bằng chia cắt mạng thật hoặc giao dịch đang chạy giữa lúc chuyển vai trò. Địa chỉ cấu hình sai làm các nhóm không nối được nhau thì vẫn tự bầu riêng.
 - Danh sách thành viên đã phát hiện (`NetworkServer._peers`) không bị xoá khi peer mất kết nối, nên node offline vẫn được tính là thành viên ID cao trong lúc bầu chọn (chờ hết `ELECTION_ANSWER_TIMEOUT` mới tự phong).
 - Ghi lại lỗi terminal, vai trò/điều phối viên trên từng cửa sổ và file `logs/node_<id>.log` để đối chiếu. Không chia sẻ `.env` hoặc mật khẩu trong báo cáo.

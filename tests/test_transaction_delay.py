@@ -8,8 +8,7 @@ from unittest import mock
 
 import main as app_main
 from core.bank_service import BankService
-from main import NodeRuntime
-from test_lock_flow import Cluster, FakeAppWindow, FakeBully, FakeRoot, FakeServer, wait_until
+from test_lock_flow import Cluster, wait_until
 
 
 class TransactionDelayTest(unittest.TestCase):
@@ -31,10 +30,9 @@ class TransactionDelayTest(unittest.TestCase):
         cursor.execute.side_effect = execute
         bank = BankService(database_url="test-only")
         bank._conn = self.conn
-        server = FakeServer(0, Cluster())
-        self.runtime = NodeRuntime(FakeRoot(), 0, {}, server,
-                                   FakeAppWindow(None, 0), bank,
-                                   FakeBully(server, 0, 0))
+        self.runtime = Cluster().add_runtime(
+            0, coordinator=0, config={}, bank=bank, transaction_delay=None,
+        )
         self.runtime.release_lock = mock.Mock()
         self.runtime.refresh_balance_async = mock.Mock()
         self.runtime._broadcast_balance_changed = mock.Mock()
@@ -121,55 +119,57 @@ class TransactionDelayTest(unittest.TestCase):
 
 
 class RuntimeConcurrentRequestsTest(unittest.TestCase):
+    def setUp(self):
+        for target in ("main.log_event", "core.bank_service.log_event"):
+            patcher = mock.patch(target)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.cluster = Cluster()
+        self.addCleanup(self.cluster.stop)
+
     def test_repeated_grant_during_running_transaction_does_not_start_second_worker(self):
-        cluster = Cluster()
-        self.addCleanup(cluster.stop)
-        with mock.patch("main.log_event"), mock.patch("core.bank_service.log_event"):
-            coordinator = cluster.add(5, 5)
-            node = cluster.add(3, 5)
-            gate = threading.Event()
-            self.addCleanup(gate.set)
-            node.bank.gate = gate
-            node.app.on_deposit(100)
-            node.dispatch({"type": "GRANT", "from": 5}, 5)
-            self.assertEqual([], node.bank.tx)
-            gate.set()
-            self.assertTrue(wait_until(lambda: len(node.bank.tx) == 1
-                                      and coordinator.bank._lock_holder is None))
+        coordinator = self.cluster.add(5, 5)
+        node = self.cluster.add(3, 5)
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        node.bank.gate = gate
+        node.app.on_deposit(100)
+        node.dispatch({"type": "GRANT", "from": 5}, 5)
+        self.assertEqual([], node.bank.tx)
+        gate.set()
+        self.assertTrue(wait_until(lambda: len(node.bank.tx) == 1
+                                  and coordinator.bank._lock_holder is None))
 
     def test_simultaneous_clicks_serialize_transactions_and_show_queue(self):
-        cluster = Cluster()
-        self.addCleanup(cluster.stop)
-        with mock.patch("main.log_event"), mock.patch("core.bank_service.log_event"):
-            coordinator = cluster.add(5, 5)
-            first = cluster.add(3, 5)
-            second = cluster.add(4, 5)
-            gate = threading.Event()
-            self.addCleanup(gate.set)
-            first.bank.gate = gate
-            second.bank.gate = gate
-            barrier = threading.Barrier(2)
+        coordinator = self.cluster.add(5, 5)
+        first = self.cluster.add(3, 5)
+        second = self.cluster.add(4, 5)
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        first.bank.gate = gate
+        second.bank.gate = gate
+        barrier = threading.Barrier(2)
 
-            def click(node, action):
-                barrier.wait(timeout=3)
-                action(100)
+        def click(node, action):
+            barrier.wait(timeout=3)
+            action(100)
 
-            workers = [threading.Thread(target=click, args=(first, first.app.on_deposit)),
-                       threading.Thread(target=click, args=(second, second.app.on_withdraw))]
-            for worker in workers:
-                worker.start()
-            for worker in workers:
-                worker.join(3)
-                self.assertFalse(worker.is_alive())
-            try:
-                self.assertEqual(1, len(coordinator.bank._lock_queue))
-                waiting_id = coordinator.bank._lock_queue[0]
-                waiting = cluster.nodes[waiting_id]
-                self.assertEqual([], first.bank.tx)
-                self.assertEqual([], second.bank.tx)
-                self.assertIn(("transaction_status", "Đang xếp hàng chờ quyền giao dịch…"),
-                              waiting.app.events)
-            finally:
-                gate.set()
-            self.assertTrue(wait_until(lambda: len(first.bank.tx) == len(second.bank.tx) == 1
-                                      and coordinator.bank._lock_holder is None))
+        workers = [threading.Thread(target=click, args=(first, first.app.on_deposit)),
+                   threading.Thread(target=click, args=(second, second.app.on_withdraw))]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(3)
+            self.assertFalse(worker.is_alive())
+        try:
+            self.assertEqual(1, len(coordinator.bank._lock_queue))
+            waiting_id = coordinator.bank._lock_queue[0]
+            waiting = self.cluster.nodes[waiting_id]
+            self.assertEqual([], first.bank.tx)
+            self.assertEqual([], second.bank.tx)
+            self.assertIn(("transaction_status", "Đang xếp hàng chờ quyền giao dịch…"),
+                          waiting.app.events)
+        finally:
+            gate.set()
+        self.assertTrue(wait_until(lambda: len(first.bank.tx) == len(second.bank.tx) == 1
+                                  and coordinator.bank._lock_holder is None))

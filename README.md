@@ -62,7 +62,7 @@ python main.py --id <node_id>
 Trong đó `<node_id>` từ `0` đến `5`.
 Không cần nhập port hay bấm mở server trên UI, hệ thống tự gán port theo ID từ `config.json`.
 
-TCP tự kết nối các IP/port trong `config.json` ở nền ngay khi mở node. Bully chạy ngay, không chờ thử kết nối xong và không chờ đủ máy. Trên máy thứ hai chỉ cần chạy:
+TCP tự kết nối các IP/port trong `config.json` ở nền ngay khi mở node. Vòng canh Bully chạy ngay (khởi đầu ở trạng thái chờ, không tự bầu ngay khi chưa phát hiện peer; bầu chọn chạy khi nối được peer hoặc sau 6 giây hết thời gian chờ), không chờ thử kết nối xong và không chờ đủ máy. Trên máy thứ hai chỉ cần chạy:
 
 ```bash
 python main.py --id 2
@@ -80,9 +80,9 @@ Khi dùng chung DB, cần chờ các node kết nối và thống nhất điều
 4. Windows chạy `python main.py --id 0`; macOS chạy `python3 main.py --id 2` (hoặc `python` nếu đã kích hoạt venv). Hai máy có thể mở theo thứ tự bất kỳ; TCP tự kết nối trong nền.
 5. Khi cả hai cùng hoạt động và kết nối thông suốt, hai giao diện phải cùng hiển thị điều phối viên `2`.
 
-Node bật Bully ngay và tự kết nối TCP theo cấu hình trong nền, không chờ đủ máy. Node có ID lớn nhất trong nhóm đã kết nối làm điều phối viên; node mở sau được nhận biết mà không cần khởi động lại các node cũ.
+Node bật vòng canh Bully ngay (bầu chọn khi phát hiện peer hoặc sau 6 giây chờ) và tự kết nối TCP theo cấu hình trong nền, không chờ đủ máy. Node có ID lớn nhất trong nhóm đã kết nối làm điều phối viên; node mở sau được nhận biết mà không cần khởi động lại các node cũ.
 
-Giao diện dùng Tkinter/ttk với tiếng Việt có dấu: số dư quỹ, vai trò hiện tại, nhập tiền nạp/rút và nhật ký có thời gian. Sau giao dịch thành công, các node khác nhận thông báo TCP và đọc lại số dư từ DB. Thông báo này không được lưu để phát lại khi máy mất kết nối.
+Giao diện dùng Tkinter/ttk với tiếng Việt có dấu: số dư quỹ, vai trò hiện tại, nhập tiền nạp/rút và nhật ký có thời gian (các log hoạt động gắn tiền tố `[Nút <id>]` và được broadcast qua `ACTIVITY_LOG` tới các node đang kết nối). Sau giao dịch thành công, các node khác nhận thông báo `BALANCE_CHANGED` qua TCP và đọc lại số dư từ DB. Thông báo này không được lưu để phát lại khi máy mất kết nối.
 
 Nạp/rút mặc định chờ mô phỏng **3 giây sau khi đọc số dư, trước khi ghi DB**, hiển thị đếm ngược trên giao diện để quan sát người giữ quyền và FIFO. Node đang xếp hàng chỉ hiện chờ quyền; khi được cấp mới bắt đầu đếm. Hai nút giao dịch của node đang chờ/đang chạy được vô hiệu hoá; giao diện và các node khác vẫn hoạt động. Đổi `TRANSACTION_DELAY` trong `main.py` nếu cần thời gian khác, hoặc đặt `0` để tắt. Mutex nội bộ chỉ bảo vệ trạng thái cấp quyền, không giữ trong thời gian mô phỏng.
 

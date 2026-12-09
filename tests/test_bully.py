@@ -39,7 +39,7 @@ class FakeNode:
             return
         #Nhu NetworkServer that: peer_id lay tu truong `from` cua goi tin (TECHS muc 5).
         conn = FakeConn(self.mesh, self.node_id, from_id)
-        self.bully.handle_message(self.node_id, payload, payload.get("from"), conn)
+        self.bully.handle_message(payload, payload.get("from"), conn)
 
 
 class _ServerShim:
@@ -103,7 +103,7 @@ class BullyTest(unittest.TestCase):
         return False
 
     def converge(self, mesh):
-        """Bat dau bau cua o moi node dang chay, nhu luc both may cung khoi dong."""
+        """Kich hoat bau chon o moi node dang online va cho den khi hoi tu."""
         for node in mesh.nodes.values():
             if node.online:
                 node.bully._start_election("TEST")
@@ -149,7 +149,7 @@ class BullyTest(unittest.TestCase):
         self.converge(mesh)
         self.logs.clear()
         mesh.nodes[2].bully.handle_message(
-            2, {"type": "ELECTION", "from": 0}, 0, FakeConn(mesh, 2, 0)
+            {"type": "ELECTION", "from": 0}, 0, FakeConn(mesh, 2, 0)
         )
         self.assertTrue(mesh.nodes[2].bully.is_coordinator())
         self.assertEqual([], self.events("STEP_DOWN"))
@@ -167,7 +167,7 @@ class BullyTest(unittest.TestCase):
         mesh = FakeMesh((0, 1, 2))
         bully2 = mesh.nodes[2].bully
         bully2.state = "ELECTING"
-        bully2.handle_message(2, {"type": "ANSWER", "from": 1}, 1, FakeConn(mesh, 2, 1))
+        bully2.handle_message({"type": "ANSWER", "from": 1}, 1, FakeConn(mesh, 2, 1))
         self.assertEqual({}, bully2._election_answers)
 
     def test_late_lower_coordinator_announcement_does_not_replace_higher_one(self):
@@ -200,11 +200,19 @@ class BullyTest(unittest.TestCase):
         """Peer khong phan hoi chi la node offline, khong phai coordinator loi."""
         mesh = FakeMesh((0, 1, 2))
         self.converge(mesh)
+        coordinator = mesh.nodes[2].bully
         mesh.nodes[0].online = False
+        coordinator._last_coordinator_seen = time.monotonic() - 5
         before = len(self.events("ELECTION_START"))
-        mesh.nodes[2].bully._send_heartbeats()
-        mesh.nodes[2].bully._watch_coordinator()
-        self.assertTrue(mesh.nodes[2].bully.is_coordinator())
+
+        def stop_after_one_tick(_interval):
+            coordinator._running = False
+
+        coordinator._running = True
+        with mock.patch.object(bully_module.time, "sleep", side_effect=stop_after_one_tick):
+            coordinator._main_loop()
+
+        self.assertTrue(coordinator.is_coordinator())
         self.assertEqual(before, len(self.events("ELECTION_START")))
 
     def test_coordinator_reasserts_itself_to_lower_node(self):
@@ -215,7 +223,7 @@ class BullyTest(unittest.TestCase):
         follower.state = "ELECTING"  # dang nghi coordinator chet nen tu bau lai
         follower.coordinator_id = None
 
-        mesh.nodes[2].bully.handle_message(2, {"type": "ELECTION", "from": 1}, 1, FakeConn(mesh, 2, 1))
+        mesh.nodes[2].bully.handle_message({"type": "ELECTION", "from": 1}, 1, FakeConn(mesh, 2, 1))
 
         self.assertEqual("IDLE", follower.state)
         self.assertEqual(2, follower.coordinator_id)
@@ -241,7 +249,7 @@ class BullyTest(unittest.TestCase):
         self.converge(mesh)
         follower = mesh.nodes[1].bully
         follower._last_coordinator_seen = time.monotonic() - 5
-        follower.handle_message(1, {"type": "HEARTBEAT", "from": 2}, 2, FakeConn(mesh, 1, 2))
+        follower.handle_message({"type": "HEARTBEAT", "from": 2}, 2, FakeConn(mesh, 1, 2))
         # ACK phai di duoc mot vong ve coordinator, va node phu phai ngung dem thoi gian im lang.
         self.assertIsNotNone(mesh.nodes[2].bully._last_heartbeat_ack.get(1))
         follower._watch_coordinator()
@@ -284,10 +292,8 @@ class BullyTest(unittest.TestCase):
         mesh = FakeMesh((1, 2))
         follower = mesh.nodes[1].bully
         follower.start()
-        # start() hoi tu binh thuong va da ghi FOLLOW_COORDINATOR; xoa log de chi kiem tra sau stop.
-        self.logs.clear()
         follower.stop()
-        follower.handle_message(1, {"type": "COORDINATOR", "from": 2}, 2, FakeConn(mesh, 1, 2))
+        follower.handle_message({"type": "COORDINATOR", "from": 2}, 2, FakeConn(mesh, 1, 2))
         self.assertEqual([], self.events("FOLLOW_COORDINATOR"))
         self.assertEqual("IDLE", follower.state)
         # Node da roi mang thi khong duoc tu khoi dong bau cua lai.
@@ -358,7 +364,7 @@ class BullyTest(unittest.TestCase):
         stale_seen = follower._last_coordinator_seen
         before = len(self.events("COORDINATOR_FAIL"))
 
-        follower.handle_message(0, {"type": "HEARTBEAT", "from": 1}, 1, FakeConn(mesh, 0, 1))
+        follower.handle_message({"type": "HEARTBEAT", "from": 1}, 1, FakeConn(mesh, 0, 1))
         self.assertEqual(stale_seen, follower._last_coordinator_seen)
 
         follower._watch_coordinator()
@@ -388,7 +394,7 @@ class BullyTest(unittest.TestCase):
         lower = mesh.nodes[1].bully
         lower.state = "ELECTING"
 
-        upper.handle_message(2, {"type": "ELECTION", "from": 1}, 1, FakeConn(mesh, 2, 1))
+        upper.handle_message({"type": "ELECTION", "from": 1}, 1, FakeConn(mesh, 2, 1))
 
         self.assertEqual({}, lower._election_answers)
         self.assertTrue(self.events("IGNORE_AFTER_STOP"))

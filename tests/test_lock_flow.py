@@ -11,7 +11,7 @@ import main as app_main
 from core.bank_service import BankService
 
 NODE_IDS = (3, 4, 5, 6)  # 6 dung cho kich ban bau lai coordinator trong test doi coordinator
-CONFIG = {"shared_balance_initial": 1000, "nodes": [{"id": i, "ip": "127.0.0.1", "port": 3000 + i} for i in NODE_IDS]}
+CONFIG = {"nodes": [{"id": i, "ip": "127.0.0.1", "port": 3000 + i} for i in NODE_IDS]}
 
 
 class FakeBank(BankService):
@@ -46,13 +46,10 @@ class FakeBank(BankService):
     def get_balance(self):
         return 1000
 
-    def close(self):
-        pass
-
 
 class FakeRoot:
     def protocol(self, name, callback):
-        self.on_close = callback
+        pass
 
     def mainloop(self):
         pass
@@ -64,8 +61,7 @@ class FakeTk:
 
 
 class FakeAppWindow:
-    def __init__(self, root, node_id):
-        self.node_id = node_id
+    def __init__(self, root=None, node_id=0):
         self.events = []
         self.on_deposit = None
         self.on_withdraw = None
@@ -80,11 +76,10 @@ class FakeAppWindow:
 class FakeBully:
     """Bully that chi dong vai tro va hanh vi ha/len coordinator."""
 
-    def __init__(self, server, node_id, coordinator):
+    def __init__(self, node_id, coordinator):
         self.node_id = node_id
         self.coordinator_id = coordinator
         self.elections = []
-        self.server = server
 
     def start(self):
         return True
@@ -98,7 +93,7 @@ class FakeBully:
     def trigger_election(self, reason=""):
         self.elections.append(reason)
 
-    def handle_message(self, node_id, message, peer_id, conn):
+    def handle_message(self, message, peer_id, conn):
         if message.get("type") == "COORDINATOR" and peer_id is not None:
             self.coordinator_id = int(peer_id)
 
@@ -120,7 +115,7 @@ class FakeServer:
             return False
         peer = self.cluster.nodes.get(peer_id)
         if peer is not None and peer.server.handler is not None:
-            peer.server.handler(peer_id, payload, self.node_id, None)
+            peer.server.handler(payload, self.node_id, None)
         return True
 
     def connect_to_peer(self, peer_id):
@@ -135,9 +130,6 @@ class FakeServer:
     def peer_ids(self):
         return sorted(nid for nid in self.cluster.nodes if nid != self.node_id)
 
-    def stop(self):
-        pass
-
 
 class Cluster:
     def __init__(self):
@@ -149,6 +141,21 @@ class Cluster:
             runtime._stop_event.set()
             runtime.bully.stop()
 
+    def add_runtime(self, node_id, coordinator, *, config=CONFIG, bank=None, transaction_delay=0):
+        """Tao NodeRuntime gan FakeServer/FakeAppWindow/FakeBank/FakeBully khong bat luong nen."""
+        server = FakeServer(node_id, self)
+        app = FakeAppWindow(FakeRoot(), node_id)
+        bank = FakeBank() if bank is None else bank
+        bully = FakeBully(node_id, coordinator=coordinator)
+        runtime = app_main.NodeRuntime(
+            FakeRoot(), node_id, config, server, app, bank, bully,
+            transaction_delay=transaction_delay,
+        )
+        server.set_message_handler(runtime.on_message)
+        self.runtimes.append(runtime)
+        self.nodes[node_id] = _Node(node_id, server, app, bank, bully)
+        return runtime
+
     def add(self, node_id, coordinator, bully_factory=None):
         server = FakeServer(node_id, self)
         app_holder = {}
@@ -159,12 +166,12 @@ class Cluster:
             return app
 
         bank = FakeBank()
-        bully = (bully_factory or (lambda srv, nid: FakeBully(srv, nid, coordinator)))(server, node_id)
+        bully = (bully_factory or (lambda srv, nid: FakeBully(nid, coordinator)))(server, node_id)
 
         with mock.patch.multiple(
             app_main,
             load_config=lambda path="config.json": CONFIG,
-            start_node=lambda nid: server,
+            start_node=lambda nid, *args, **kwargs: server,
             tk=FakeTk(),
             AppWindow=make_app,
             Bully=lambda srv, nid: bully,
@@ -191,7 +198,7 @@ class _Node:
 
     def dispatch(self, payload, from_id):
         """Gui mot goi tin den node nay nhu the NetworkServer vua nhan duoc."""
-        self.server.handler(self.node_id, payload, from_id, None)
+        self.server.handler(payload, from_id, None)
 
 
 def wait_until(predicate, timeout=5.0):

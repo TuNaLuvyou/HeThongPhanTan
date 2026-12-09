@@ -61,7 +61,7 @@ class Bully:
     """Giải thuật Bully cho một node.
 
     Các hàm module khác được dùng:
-        start()             - bật vòng canh và bầu coordinator lần đầu.
+        start()             - bật vòng canh nền (bầu chọn khi có peer hoặc hết chờ).
         stop()              - tắt vòng canh, không nhận vai trò nữa.
         is_coordinator()    - node này có đang là coordinator không.
         trigger_election()  - chủ động bầu lại khi phát hiện coordinator lỗi.
@@ -183,7 +183,6 @@ class Bully:
 
         self._last_coordinator_seen = time.monotonic()
         reason_text = {
-            "STARTUP": "khởi động nút",
             "PEER_JOINED": "phát hiện thành viên mới",
             "WATCHDOG": "không nhận được phản hồi từ điều phối viên",
             "REQUEST_NO_REPLY": "yêu cầu xin quyền không được phản hồi",
@@ -197,11 +196,9 @@ class Bully:
         # Danh sách ID cao hơn được quét lại mỗi vòng thay vì chốt một lần:
         # nút ID cao hơn có thể vừa mở lại sau khi cuộc bầu chọn bắt đầu, và nếu
         # bỏ qua thì hai node cùng tự nhận điều phối viên (FLOWS mục 1.6).
-        elected_at = time.monotonic()
         contacted_higher: set = set()
         last_attempt_at: dict = {}
-        last_contact_at = elected_at
-        answered_peer_ids = []
+        last_contact_at = time.monotonic()
 
         while True:
             with self._election_lock:
@@ -240,13 +237,12 @@ class Bully:
                 contacted_higher.add(peer_id)
                 last_contact_at = time.monotonic()
 
-            if contacted_higher or higher_peer_ids:
-                # Đã hỏi (hoặc đã thử hỏi) node ID cao hơn: chờ trọn một chu kỳ trả lời.
-                deadline = max(last_contact_at, elected_at) + ELECTION_ANSWER_TIMEOUT
-            else:
+            if not (contacted_higher or higher_peer_ids):
                 # Không phát hiện node ID cao hơn nào: nhận vai trò ngay (mục 1.3).
-                deadline = now
+                break
 
+            # Đã hỏi (hoặc đã thử hỏi) node ID cao hơn: chờ trọn một chu kỳ trả lời.
+            deadline = last_contact_at + ELECTION_ANSWER_TIMEOUT
             if time.monotonic() >= deadline:
                 break
 
@@ -326,9 +322,6 @@ class Bully:
 
     def _watch_coordinator(self) -> None:
         """Phát hiện coordinator chết vì im lặng quá lâu (FLOWS mục 2a)."""
-        if self.state == "COORDINATOR":
-            return
-
         silence_duration = time.monotonic() - self._last_coordinator_seen
         if silence_duration <= COORDINATOR_SILENCE_TIMEOUT:
             return
@@ -354,7 +347,6 @@ class Bully:
 
     def handle_message(
         self,
-        node_id: int,
         message: dict,
         peer_id: Optional[int],
         conn: ClientConnection,

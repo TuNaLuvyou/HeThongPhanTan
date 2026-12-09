@@ -19,25 +19,31 @@ Cách chạy:
 """
 
 import argparse
-import json
 import math
 import sys
 import threading
 import time
 import tkinter as tk
 
-from core.bank_service import BankService
-from core.bully import Bully
-from core.network import log_event, start_node
+from core.bank_service import GRANTED, QUEUED, BankService
+from core.bully import (
+    ANSWER,
+    COORDINATOR,
+    ELECTION,
+    HEARTBEAT,
+    HEARTBEAT_ACK,
+    Bully,
+)
+from core.network import find_node_config, load_config, log_event, start_node
 from ui.app_window import AppWindow
 
 # Các loại gói tin do Bully xử lý (xem docs/TECHS.md mục 6).
 BULLY_MESSAGE_TYPES = (
-    "ELECTION",
-    "ANSWER",
-    "COORDINATOR",
-    "HEARTBEAT",
-    "HEARTBEAT_ACK",
+    ELECTION,
+    ANSWER,
+    COORDINATOR,
+    HEARTBEAT,
+    HEARTBEAT_ACK,
 )
 
 # Thời gian chờ coordinator phản hồi sau khi gửi REQUEST.
@@ -52,20 +58,6 @@ TRANSACTION_DELAY = 3.0
 
 # Peer chưa mở hoặc vừa ngắt kết nối được thử lại độc lập trong nền.
 NETWORK_RETRY_INTERVAL = 5.0
-
-
-def load_config(path: str = "config.json") -> dict:
-    """Đọc file cấu hình chung của dự án."""
-    with open(path, "r", encoding="utf-8") as config_file:
-        return json.load(config_file)
-
-
-def find_node_config(config: dict, node_id: int):
-    """Tìm phần cấu hình của node theo id. Trả về None nếu không có."""
-    for node_config in config.get("nodes", []):
-        if node_config.get("id") == node_id:
-            return node_config
-    return None
 
 
 class NodeRuntime:
@@ -189,12 +181,11 @@ class NodeRuntime:
     # Cập nhật trạng thái và số dư
     # ------------------------------------------------------------------
 
-    def _ui_log(self, message: str, *, broadcast: bool = True) -> None:
+    def _ui_log(self, message: str) -> None:
         """Ghi log vừa ra file/màn hình vừa lên History Log của UI và broadcast cho các peer."""
         log_event(self.node_id, "UI", message)
         self.app.post_event("log", f"[Nút {self.node_id}] {message}")
-        if broadcast:
-            self._broadcast_activity_log(message)
+        self._broadcast_activity_log(message)
 
     def _broadcast_activity_log(self, message: str) -> None:
         """Gửi dòng nhật ký hoạt động tới các peer đang kết nối (không lặp lại)."""
@@ -247,24 +238,18 @@ class NodeRuntime:
     def _refresh_balance(self) -> None:
         # Đọc và đưa kết quả lên UI theo thứ tự, tránh số dư cũ ghi đè số dư mới.
         with self._balance_refresh_lock:
-            self._read_balance_for_ui()
-
-    def _read_balance_for_ui(self) -> None:
-        try:
-            balance = self.bank.get_balance()
-            self.app.post_event("balance", f"{balance:,}")
-        except Exception as exc:
-            self._ui_log(f"[CSDL] Lỗi đọc số dư: {exc}")
+            try:
+                balance = self.bank.get_balance()
+                self.app.post_event("balance", f"{balance:,}")
+            except Exception as exc:
+                self._ui_log(f"[CSDL] Lỗi đọc số dư: {exc}")
 
     def _broadcast_balance_changed(self) -> None:
         """Báo các nút đọc lại DB sau khi giao dịch đã commit và trả khoá."""
         payload = {"type": "BALANCE_CHANGED", "from": self.node_id}
         for peer_id in self.server.peer_ids():
             try:
-                sent = self.server.send(peer_id, payload)
-                if not sent and self.server.connect_to_peer(peer_id):
-                    sent = self.server.send(peer_id, payload)
-                if not sent:
+                if not self.server.send(peer_id, payload):
                     self._ui_log(f"[Số dư] Chưa gửi được thông báo tới nút {peer_id}")
             except Exception as exc:
                 self._ui_log(f"[Số dư] Lỗi gửi thông báo tới nút {peer_id}: {exc}")
@@ -335,12 +320,12 @@ class NodeRuntime:
         # Đơn này gửi tới coordinator hiện tại, nên mốc so sánh "đổi
         # coordinator" phải là người này.
         self._last_coordinator_id = coordinator_id
-        action = "nạp" if tx_type == "DEPOSIT" else "rút"
+        action = self._tx_label(tx_type)
         self.app.post_event("transaction_busy", True)
         self.app.post_event("transaction_status", f"Đang chờ quyền {action} {amount:,} VND…")
         self._ui_log(
             f"Gửi yêu cầu xin quyền tới điều phối viên {coordinator_id} "
-            f"({'nạp' if tx_type == 'DEPOSIT' else 'rút'} {amount:,})"
+            f"({action} {amount:,})"
         )
 
         if self.bully.is_coordinator():
@@ -354,16 +339,24 @@ class NodeRuntime:
             self._ui_log("Không gửi được yêu cầu xin quyền, bắt đầu bầu chọn")
             self.bully.trigger_election("REQUEST_SEND_FAIL")
 
+    @staticmethod
+    def _tx_label(tx_type: str) -> str:
+        """Trả về nhãn tiếng Việt cho loại giao dịch."""
+        return "nạp" if tx_type == "DEPOSIT" else "rút"
+
     def _on_lock_request(self, requester: int, result: str) -> None:
         """Coordinator đã quyết xong một đơn xin quyền.
 
         `result` là "GRANTED" hoặc "QUEUED". Node xin quyền cần biết kết quả
         để phân biệt "đang xếp hàng" với "coordinator đã chết".
         """
-        result_text = "được cấp quyền" if result == "GRANTED" else "đang xếp hàng"
+        result_text = {
+            GRANTED: "được cấp quyền",
+            QUEUED: "đang xếp hàng",
+        }.get(result, "đang xếp hàng")
         self._ui_log(f"[Khoá] Nút {requester} xin quyền: {result_text}")
 
-        if result == "GRANTED":
+        if result == GRANTED:
             self._grant_to(requester)
             return
 
@@ -401,8 +394,7 @@ class NodeRuntime:
             return
 
         self._ui_log(
-            f"[Khoá] Được cấp quyền, thực hiện "
-            f"{'nạp' if tx_type == 'DEPOSIT' else 'rút'} {amount:,}"
+            f"[Khoá] Được cấp quyền, thực hiện {self._tx_label(tx_type)} {amount:,}"
         )
         self.app.post_event("transaction_status", "Đã được cấp quyền, đang đọc số dư…")
 
@@ -415,7 +407,7 @@ class NodeRuntime:
 
     def _wait_transaction_delay(self, tx_type: str, amount: int) -> None:
         """Đếm theo đồng hồ thực trong luồng giao dịch, UI chỉ nhận sự kiện."""
-        action = "nạp" if tx_type == "DEPOSIT" else "rút"
+        action = self._tx_label(tx_type)
         deadline = time.monotonic() + self.transaction_delay
         while True:
             if self._stop_event.is_set():
@@ -435,23 +427,23 @@ class NodeRuntime:
     def _do_transaction(self, tx_type: str, amount: int) -> None:
         """Thực hiện giao dịch sau khi đã được cấp quyền (chạy ở thread nền)."""
         succeeded = False
+        action = self._tx_label(tx_type).capitalize()
+
+        def before_write() -> None:
+            self._wait_transaction_delay(tx_type, amount)
+
         try:
             if tx_type == "DEPOSIT":
-                succeeded = self.bank.deposit(
-                    self.node_id, amount, before_write=lambda: self._wait_transaction_delay(tx_type, amount),
-                )
-                if succeeded:
-                    message = f"Nạp {amount:,} thành công"
-                else:
-                    message = f"Nạp {amount:,} thất bại"
+                succeeded = self.bank.deposit(self.node_id, amount, before_write=before_write)
+                failure_detail = ""
             else:
-                succeeded = self.bank.withdraw(
-                    self.node_id, amount, before_write=lambda: self._wait_transaction_delay(tx_type, amount),
-                )
-                if succeeded:
-                    message = f"Rút {amount:,} thành công"
-                else:
-                    message = f"Rút {amount:,} thất bại (số dư không đủ hoặc số tiền không hợp lệ)"
+                succeeded = self.bank.withdraw(self.node_id, amount, before_write=before_write)
+                failure_detail = " (số dư không đủ hoặc số tiền không hợp lệ)"
+
+            if succeeded:
+                message = f"{action} {amount:,} thành công"
+            else:
+                message = f"{action} {amount:,} thất bại{failure_detail}"
 
             self._ui_log(f"[Giao dịch] {message}")
             self.app.post_event("transaction_status", message)
@@ -508,7 +500,17 @@ class NodeRuntime:
     # Nhận gói tin từ mạng
     # ------------------------------------------------------------------
 
-    def on_message(self, node_id: int, message: dict, peer_id, conn) -> None:
+    def _sync_after_bully_event(self, was_coordinator: bool) -> None:
+        """Xoá trạng thái khoá nếu vừa mất vai trò điều phối viên và cập nhật UI."""
+        if was_coordinator and not self.bully.is_coordinator():
+            # Vừa mất vai trò coordinator: hàng đợi khoá cũ không còn
+            # ai trả lời được nữa (docs/FLOWS.md mục 3).
+            self.bank.reset_lock()
+            self._ui_log("[Khoá] Xoá trạng thái khoá vì không còn là điều phối viên")
+
+        self.update_status()
+
+    def on_message(self, message: dict, peer_id, conn) -> None:
         """Xử lý một gói tin vừa nhận từ NetworkServer."""
         message_type = message.get("type")
         if message_type == "ACTIVITY_LOG":
@@ -527,24 +529,19 @@ class NodeRuntime:
 
         was_coordinator = self.bully.is_coordinator()
 
-        if message_type in BULLY_MESSAGE_TYPES or message_type in ("JOIN", "JOIN_ACK"):
-            if message_type in ("JOIN", "JOIN_ACK"):
-                member = message.get("node", {})
-                self._ui_log(
-                    f"[Mạng] Đã kết nối với nút {peer_id} "
-                    f"({member.get('ip')}:{member.get('port')})"
-                )
-                self.bully.on_peer_joined(int(peer_id))
-            else:
-                self.bully.handle_message(node_id, message, peer_id, conn)
+        if message_type in ("JOIN", "JOIN_ACK"):
+            member = message.get("node", {})
+            self._ui_log(
+                f"[Mạng] Đã kết nối với nút {peer_id} "
+                f"({member.get('ip')}:{member.get('port')})"
+            )
+            self.bully.on_peer_joined(int(peer_id))
+            self._sync_after_bully_event(was_coordinator)
+            return
 
-            if was_coordinator and not self.bully.is_coordinator():
-                # Vừa mất vai trò coordinator: hàng đợi khoá cũ không còn
-                # ai trả lời được nữa (docs/FLOWS.md mục 3).
-                self.bank.reset_lock()
-                self._ui_log("[Khoá] Xoá trạng thái khoá vì không còn là điều phối viên")
-
-            self.update_status()
+        if message_type in BULLY_MESSAGE_TYPES:
+            self.bully.handle_message(message, peer_id, conn)
+            self._sync_after_bully_event(was_coordinator)
             return
 
         if message_type == "REQUEST" and self.bully.is_coordinator():
@@ -599,7 +596,7 @@ def main() -> None:
 
     # Mạng phải sẵn sàng trước UI. Nếu bind thất bại thì dừng ngay, không mở
     # giao diện chạy mà không ai kết nối được tới.
-    server = start_node(node_id)
+    server = start_node(node_id, host=host, port=port)
     if server is None:
         print(
             f"Nút {node_id} không mở được cổng tại {host}:{port}. "

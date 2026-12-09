@@ -70,7 +70,7 @@ class AppWindow:
             foreground=[("active", "#FFFFFF")],
         )
         style.configure(
-            "Fund.TEntry", font=(self._font, 14), padding=(12, 10),
+            "Fund.TEntry", padding=(12, 10),
             fieldbackground="#FFFFFF", foreground="#172B3A",
             bordercolor="#DCE2E8", lightcolor="#DCE2E8", darkcolor="#DCE2E8",
         )
@@ -296,41 +296,35 @@ class AppWindow:
     def _get_amount(self) -> Optional[int]:
         """Đọc số tiền từ ô nhập. Trả về None nếu không hợp lệ."""
         text = self.amount_entry.get().strip().replace(".", "")
+        if text.isdigit():
+            amount = int(text)
+            if amount > 0:
+                return amount
 
-        if not text.isdigit():
-            messagebox.showerror("Lỗi", "Số tiền phải là số nguyên dương.")
-            return None
+        messagebox.showerror("Lỗi", "Số tiền phải là số nguyên dương.")
+        return None
 
-        amount = int(text)
-        if amount <= 0:
-            messagebox.showerror("Lỗi", "Số tiền phải là số nguyên dương.")
-            return None
+    def _submit_transaction(
+        self, action_label: str, callback: Optional[Callable[[int], None]]
+    ) -> None:
+        """Kiểm tra số tiền và chuyển yêu cầu nạp/rút tới callback đã gắn."""
+        amount = self._get_amount()
+        if amount is None:
+            return
 
-        return amount
+        if callback is None:
+            self._append_log(f"[Giao diện] Yêu cầu {action_label} {amount:,} (chưa tích hợp)")
+            return
+
+        callback(amount)
 
     def _handle_deposit(self) -> None:
         """Xử lý khi bấm nút Nạp tiền."""
-        amount = self._get_amount()
-        if amount is None:
-            return
-
-        if self.on_deposit is None:
-            self._append_log(f"[Giao diện] Yêu cầu nạp {amount} (chưa tích hợp)")
-            return
-
-        self.on_deposit(amount)
+        self._submit_transaction("nạp", self.on_deposit)
 
     def _handle_withdraw(self) -> None:
         """Xử lý khi bấm nút Rút tiền."""
-        amount = self._get_amount()
-        if amount is None:
-            return
-
-        if self.on_withdraw is None:
-            self._append_log(f"[Giao diện] Yêu cầu rút {amount} (chưa tích hợp)")
-            return
-
-        self.on_withdraw(amount)
+        self._submit_transaction("rút", self.on_withdraw)
 
 
 def run_standalone(node_id: int = 0) -> None:

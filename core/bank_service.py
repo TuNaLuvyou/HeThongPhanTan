@@ -69,17 +69,20 @@ class BankService:
     # Kết nối DB
     # ------------------------------------------------------------------
 
+    def _require_database_url(self) -> str:
+        """Kiểm tra và trả về DATABASE_URL, báo lỗi nếu chưa cấu hình."""
+        if not self.database_url:
+            raise RuntimeError(
+                "Thiếu DATABASE_URL. Vui lòng điền DATABASE_URL trong .env"
+            )
+        return self.database_url
+
     def _connect(self):
         """Mở kết nối tới DB nếu chưa có, rồi trả về kết nối đó."""
         if self._conn is not None:
             return self._conn
 
-        if not self.database_url:
-            raise RuntimeError(
-                "Thiếu DATABASE_URL. Vui lòng điền DATABASE_URL trong .env"
-            )
-
-        self._conn = psycopg2.connect(self.database_url)
+        self._conn = psycopg2.connect(self._require_database_url())
         return self._conn
 
     def close(self) -> None:
@@ -165,9 +168,7 @@ class BankService:
 
     def get_balance(self) -> int:
         """Đọc số dư bằng kết nối riêng, không dùng chung phiên đang ghi."""
-        if not self.database_url:
-            raise RuntimeError("Thiếu DATABASE_URL. Vui lòng điền DATABASE_URL trong .env")
-        conn = psycopg2.connect(self.database_url)
+        conn = psycopg2.connect(self._require_database_url())
         try:
             with conn:
                 with conn.cursor() as cursor:
@@ -175,18 +176,29 @@ class BankService:
         finally:
             conn.close()
 
-    def deposit(self, node_id: int, amount: int, before_write: Optional[Callable[[], None]] = None) -> bool:
-        """Nạp tiền vào quỹ: balance += amount, ghi một dòng DEPOSIT."""
-        if not self._is_valid_amount(amount):
-            log_event(node_id, "DEPOSIT_INVALID", f"Số tiền không hợp lệ: {amount}")
-            return False
-
+    def _apply_transaction(
+        self,
+        node_id: int,
+        tx_type: str,
+        amount: int,
+        before_write: Optional[Callable[[], None]] = None,
+    ) -> Optional[int]:
+        """Đọc số dư, kiểm tra điều kiện, chạy before_write rồi ghi giao dịch."""
+        default_balance = INITIAL_BALANCE if tx_type == "DEPOSIT" else 0
         conn = self._connect()
         with conn.cursor() as cursor:
             # Cố ý đọc rồi tính rồi ghi, KHÔNG dùng "balance = balance + x".
             # Cách này để lộ mất cập nhật nếu khoá loại trừ bị tắt, phục vụ demo.
-            balance = self._read_balance(cursor, INITIAL_BALANCE)
-            new_balance = balance + amount
+            balance = self._read_balance(cursor, default_balance)
+            if tx_type == "WITHDRAW" and balance < amount:
+                log_event(
+                    node_id,
+                    "WITHDRAW_REJECT",
+                    f"Yêu cầu rút: {amount:,}; số dư hiện tại: {balance:,}",
+                )
+                return None
+
+            new_balance = balance + amount if tx_type == "DEPOSIT" else balance - amount
             if before_write is not None:
                 try:
                     before_write()
@@ -198,13 +210,25 @@ class BankService:
                 "UPDATE fund SET balance = %s, updated_at = now() WHERE id = 1",
                 (new_balance,),
             )
-            cursor.execute(
+            insert_sql = (
                 "INSERT INTO transactions (node_id, type, amount, created_at) "
-                "VALUES (%s, 'DEPOSIT', %s, now())",
-                (node_id, amount),
+                "VALUES (%s, 'DEPOSIT', %s, now())"
+                if tx_type == "DEPOSIT"
+                else "INSERT INTO transactions (node_id, type, amount, created_at) "
+                "VALUES (%s, 'WITHDRAW', %s, now())"
             )
+            cursor.execute(insert_sql, (node_id, amount))
 
         conn.commit()
+        return new_balance
+
+    def deposit(self, node_id: int, amount: int, before_write: Optional[Callable[[], None]] = None) -> bool:
+        """Nạp tiền vào quỹ: balance += amount, ghi một dòng DEPOSIT."""
+        if not self._is_valid_amount(amount):
+            log_event(node_id, "DEPOSIT_INVALID", f"Số tiền không hợp lệ: {amount}")
+            return False
+
+        new_balance = self._apply_transaction(node_id, "DEPOSIT", amount, before_write)
         log_event(node_id, "DEPOSIT_OK", f"Nạp {amount:,}; số dư mới: {new_balance:,}")
         return True
 
@@ -217,37 +241,9 @@ class BankService:
             log_event(node_id, "WITHDRAW_INVALID", f"Số tiền không hợp lệ: {amount}")
             return False
 
-        conn = self._connect()
-        with conn.cursor() as cursor:
-            balance = self._read_balance(cursor, 0)
-
-            if balance < amount:
-                log_event(
-                    node_id,
-                    "WITHDRAW_REJECT",
-                    f"Yêu cầu rút: {amount:,}; số dư hiện tại: {balance:,}",
-                )
-                return False
-
-            new_balance = balance - amount
-            if before_write is not None:
-                try:
-                    before_write()
-                except Exception:
-                    conn.rollback()
-                    raise
-
-            cursor.execute(
-                "UPDATE fund SET balance = %s, updated_at = now() WHERE id = 1",
-                (new_balance,),
-            )
-            cursor.execute(
-                "INSERT INTO transactions (node_id, type, amount, created_at) "
-                "VALUES (%s, 'WITHDRAW', %s, now())",
-                (node_id, amount),
-            )
-
-        conn.commit()
+        new_balance = self._apply_transaction(node_id, "WITHDRAW", amount, before_write)
+        if new_balance is None:
+            return False
         log_event(node_id, "WITHDRAW_OK", f"Rút {amount:,}; số dư mới: {new_balance:,}")
         return True
 

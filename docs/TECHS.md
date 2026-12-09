@@ -24,10 +24,10 @@
 - `main.py`: Trưởng nhóm (macOS ARM)
 
 ## 4. Cấu hình
-- `config.json` chứa cấu hình các node (`id`, `ip`, `port`, `os`). Mỗi máy dùng mục ID mình để mở server và các mục khác làm địa chỉ tự kết nối TCP ở nền. Có địa chỉ trong cấu hình không có nghĩa node đó đang online.
+- `config.json` chứa cấu hình các node (`id`, `ip`, `port`). Mỗi máy dùng mục ID mình để mở server và các mục khác làm địa chỉ tự kết nối TCP ở nền. Có địa chỉ trong cấu hình không có nghĩa node đó đang online.
 - Port của node = giá trị trong config theo `--id`, tự bind khi khởi động.
-- Bind port thất bại (port đã bị chiếm hoặc IP trong `config.json` không phải IP máy đang chạy) thì `start_node()` trả `None` và node thoát ngay kèm thông báo lỗi; không mở giao diện chạy mà không có kết nối.
-- Sau khi đăng ký handler và mở UI, node bật Bully ngay. Khi chưa phát hiện thành viên nào thì tự làm coordinator ngay. Không chờ kết nối TCP hoàn tất và không chờ đủ máy.
+- Bind port thất bại (port đã bị chiếm hoặc IP trong `config.json` không phải IP máy đang chạy) thì `start_node(node_id, host, port)` trả `None` và node thoát ngay kèm thông báo lỗi; không mở giao diện chạy mà không có kết nối.
+- Sau khi đăng ký handler và mở UI, node bật vòng canh Bully ngay ở trạng thái `IDLE` (`coordinator_id = None`), không tự bầu ngay lúc khởi động và không chờ kết nối TCP hoàn tất hay chờ đủ máy. Bầu chọn chạy khi phát hiện peer qua `JOIN`/`JOIN_ACK` (`PEER_JOINED`) hoặc sau `COORDINATOR_SILENCE_TIMEOUT` (6 giây) qua `WATCHDOG`.
 - Runtime tạo một worker cho mỗi địa chỉ peer trong cấu hình. Worker mở TCP trong nền và thử lại peer chưa kết nối sau `NETWORK_RETRY_INTERVAL = 5.0` giây; không bắt tay lại nếu đường kết nối đang hoạt động. Đóng ứng dụng dừng các vòng thử lại. Không cần và không còn tham số dòng lệnh `--join`.
 - `JOIN`/`JOIN_ACK` là bắt tay nội bộ sau khi mở TCP để trao ID, địa chỉ và thành viên đã biết. Các địa chỉ được giới thiệu cũng có thể được dùng để mở thêm kết nối.
 - `NetworkServer.peer_ids()` cung cấp ID đã phát hiện; `connect_configured_peer(node_config)` mở TCP theo cấu hình; `is_connected(peer_id)` kiểm tra đường gửi còn mở; `send()` tự kết nối lại tới địa chỉ thành viên đã biết khi cần gửi. Không suy ID từ IP. IP tự công bố phải là địa chỉ các máy khác truy cập được (IP ZeroTier khi chạy nhiều máy).
@@ -50,6 +50,7 @@
 - `QUEUED`
 - `RELEASE`
 - `BALANCE_CHANGED`: nút vừa giao dịch thành công gửi trực tiếp tới các nút khác để cập nhật số dư giao diện.
+- `ACTIVITY_LOG`: phát dòng nhật ký hoạt động (từ `NodeRuntime._ui_log()`) tới các peer đang kết nối để hiển thị trên UI.
 - Ba loại thông điệp bầu chọn là `ELECTION`, `ANSWER`, `COORDINATOR`. `ANSWER` tương đương `OK` trong mô tả Bully thường gặp; code dùng tên `ANSWER`. `HEARTBEAT` và `HEARTBEAT_ACK` phục vụ theo dõi hoạt động.
 - Coordinator trả `QUEUED` cho node vừa vào FIFO để phân biệt đang xếp hàng với không được phản hồi. `GRANT` và `QUEUED` đều dừng đồng hồ chờ phản hồi của đơn xin quyền.
 - Tên thông điệp cấp quyền hiện dùng `REQUEST`, `GRANT`, `RELEASE`, `QUEUED` theo yêu cầu đổi tên. Bảng dưới ghi cấu trúc đang được code gửi; việc duyệt đầy đủ cấu trúc trường của nhóm vẫn nằm ở mục 9a.
@@ -67,6 +68,7 @@
 | `QUEUED` | `{"type": "QUEUED", "from": 4}` | Coordinator → node vừa được đưa vào hàng đợi FIFO |
 | `RELEASE` | `{"type": "RELEASE", "from": 2}` | Node đang giữ quyền → coordinator |
 | `BALANCE_CHANGED` | `{"type": "BALANCE_CHANGED", "from": 2}` | Nút vừa commit giao dịch thành công → các thành viên đã phát hiện |
+| `ACTIVITY_LOG` | `{"type": "ACTIVITY_LOG", "from": 2, "message": "<text>"}` | Nút ghi log qua `NodeRuntime._ui_log()` → các thành viên đang kết nối (chỉ hiển thị, không phát lại) |
 
 ### Đồng bộ số dư giao diện
 - Chỉ gửi `BALANCE_CHANGED` sau khi giao dịch thành công và đã trả khoá; giao dịch bị từ chối hoặc phát sinh lỗi không gửi thông báo.
@@ -101,7 +103,7 @@
 - Tkinter/ttk, theme `clam`, dùng phông hệ thống; không thêm thư viện giao diện bên ngoài.
 - Bố cục hai cột: nhật ký cuộn dọc bên trái; số dư, vai trò/điều phối viên, nhập số tiền và đếm ngược bên phải. Thời điểm cập nhật số dư là lúc giao diện nhận kết quả đọc DB, không phải thời gian commit giao dịch.
 - Luồng nền chỉ gửi sự kiện qua `post_event()`; Tkinter xử lý hàng đợi ở luồng chính.
-- Nhật ký giao diện (**Nhật ký hoạt động**) có giờ và màu theo thông báo (chỉ nhận các sự kiện qua `NodeRuntime._ui_log()`, trong khi `log_event()` ghi ra terminal và file). Log file `logs/node_<id>.log` lưu UTF-8, log terminal dùng UTF-8 để tránh lỗi mã hoá tiếng Việt trên Windows. Riêng `BankService.reset_lock()` ghi `ACCESS_RESET` với `node_id=-1` nên phát sinh thêm file `logs/node_-1.log`.
+- Nhật ký giao diện (**Nhật ký hoạt động**) có giờ và màu theo thông báo: sự kiện cục bộ đi qua `NodeRuntime._ui_log()` (gắn `[Nút <id>]`, ghi `log_event()`, đẩy lên UI và broadcast `ACTIVITY_LOG` tới các peer đang kết nối), trong khi thông báo khởi động tại `main()` (`main.py`) và tin `ACTIVITY_LOG` nhận từ peer khác được đẩy trực tiếp qua `app.post_event("log", ...)` để tránh lặp. `log_event()` ghi đồng thời ra terminal và file `logs/node_<id>.log` (UTF-8); riêng `BankService.reset_lock()` ghi `ACCESS_RESET` với `node_id=-1` nên phát sinh thêm file `logs/node_-1.log`.
 - Khi nhận `JOIN` hoặc `JOIN_ACK` hợp lệ, cả hai phía ghi lên nhật ký giao diện thông báo kết nối kèm ID, IP và port của thành viên. Log này được tạo từ bắt tay thực tế, không chỉ từ việc có IP trong cấu hình.
 - Thư mục `logs/` và file log được tự tạo khi có sự kiện; không cần giữ trong cây mã nguồn. Cache `__pycache__/` do Python tự tạo. Cả cache, log và môi trường `venv/` được bỏ qua trong Git.
 - Hướng dẫn và giới hạn kiểm thử nằm trong [TESTING.md](TESTING.md).
@@ -113,7 +115,7 @@
 - JSON phân tách bằng `\n`.
 - Bully với `ELECTION` / `ANSWER` / `COORDINATOR` + heartbeat.
 - ID lớn hơn thắng.
-- Khởi động Bully ngay, đồng thời TCP tự kết nối theo cấu hình trong nền; không chờ các lần kết nối xong mới chạy Bully. Chỉ cần `--id`, không cần `--join`. `JOIN`/`JOIN_ACK` là thông điệp mạng nội bộ.
+- Khởi động vòng canh Bully ngay (không bầu chọn tức thì khi chưa có peer), đồng thời TCP tự kết nối theo cấu hình trong nền; không chờ các lần kết nối xong mới chạy Bully. Chỉ cần `--id`, không cần `--join`. `JOIN`/`JOIN_ACK` là thông điệp mạng nội bộ.
 - Khoá tập trung tại coordinator (`REQUEST` / `GRANT` / `RELEASE`).
 - Tên thông điệp cấp quyền đã bỏ hậu tố/tiền tố `LOCK`; phản hồi xếp hàng là `QUEUED`.
 - Số dư trong DB Supabase.
@@ -125,7 +127,7 @@
   - `ELECTION_RETRY_INTERVAL = 1.0` (`core/bully.py`) — khoảng cách gửi lại `ELECTION` cho thành viên ID cao hơn đã gửi thất bại khi đang bầu, để node tắt rồi mở lại giữa cuộc bầu vẫn được hỏi (FLOWS mục 2.5). Giá trị mới, CẦN CHỐT cùng mục này.
   - `HEARTBEAT_INTERVAL = 2.0` (`core/bully.py`) — chu kỳ coordinator gửi `HEARTBEAT` và chu kỳ vòng canh kiểm tra.
   - `HEARTBEAT_TIMEOUT = 3.0` (`core/bully.py`) — peer không trả `HEARTBEAT_ACK` quá ngần này bị coi là offline (chỉ để ghi log, không kích hoạt bầu cử).
-  - `COORDINATOR_SILENCE_TIMEOUT = 6.0` (`core/bully.py`) — node phụ phát hiện coordinator im lặng, bầu lại (FLOWS mục 2a).
+  - `COORDINATOR_SILENCE_TIMEOUT = 6.0` (`core/bully.py`) — node phụ phát hiện coordinator im lặng hoặc node khởi động một mình chưa có coordinator sẽ chạy bầu chọn (`WATCHDOG`, FLOWS mục 1 & 2a).
   - `REQUEST_REPLY_TIMEOUT = 10.0` (`main.py`) — chờ `GRANT`/`QUEUED` sau khi gửi `REQUEST`; quá hạn thì bầu lại (FLOWS mục 2b).
   - Đề xuất: chốt nguyên các giá trị trên nếu cả nhóm đồng ý; phương án khác: nới `COORDINATOR_SILENCE_TIMEOUT` ≥ 3 lần `HEARTBEAT_INTERVAL` để dung sai mạng ZeroTier.
 - **c.** Xử lý khi node đang giữ quyền bị crash: CHƯA TRIỂN KHAI. Coordinator giữ nguyên `_lock_holder` cho tới khi có `RELEASE`; node đã nhận `QUEUED` có thể chờ vô hạn. Phương án cần thiết kế là lease kết hợp cơ chế ngăn người giữ quyền cũ tiếp tục ghi sau khi hết quyền. Chỉ cấp tiếp sau timeout không đủ bảo đảm an toàn nếu người giữ quyền cũ vẫn đang chạy.

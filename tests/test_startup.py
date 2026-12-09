@@ -95,9 +95,9 @@ class StartupTest(unittest.TestCase):
 class IncomingRouteTest(unittest.TestCase):
     def test_existing_node_can_send_to_late_node_on_incoming_socket(self):
         reader, writer = socket.socketpair()
-        incoming = ClientConnection(("local", 0), timeout=0.02)
+        incoming = ClientConnection(timeout=0.02)
         incoming.attach(reader)
-        late_node = ClientConnection(("local", 0), timeout=0.02)
+        late_node = ClientConnection(timeout=0.02)
         late_node.attach(writer)
         self.addCleanup(late_node.close)
         server = NetworkServer(5, "127.0.0.1", 0)
