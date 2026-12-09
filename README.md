@@ -92,7 +92,7 @@ Nạp/rút mặc định chờ mô phỏng **3 giây sau khi đọc số dư, tr
 python -m unittest discover -s tests
 ```
 
-Trên macOS ngoài venv, dùng `python3`. Bộ test hiện có **57 test**, không yêu cầu DB thật hay mở cửa sổ, gồm tự kết nối TCP theo cấu hình, node mở sau, nhiều luồng xin/trả quyền và đếm ngược trước khi ghi DB. Xem [kịch bản kiểm thử](docs/TESTING.md) để thử giao diện, DB và ZeroTier; xem [giao thức](docs/TECHS.md) và [luồng hoạt động](docs/FLOWS.md) để hiểu cách xử lý.
+Trên macOS ngoài venv, dùng `python3`. Bộ test hiện có **64 test**, không yêu cầu DB thật hay mở cửa sổ, gồm tự kết nối TCP theo cấu hình, node mở sau, nhiều luồng xin/trả quyền và đếm ngược trước khi ghi DB. Xem [kịch bản kiểm thử](docs/TESTING.md) để thử giao diện, DB và ZeroTier; xem [giao thức](docs/TECHS.md) và [luồng hoạt động](docs/FLOWS.md) để hiểu cách xử lý.
 
 Để chỉ xem giao diện, không kết nối DB hay mạng:
 
