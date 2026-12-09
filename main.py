@@ -54,7 +54,7 @@ REQUEST_REPLY_TIMEOUT = 10.0
 STATUS_UPDATE_INTERVAL = 2.0
 
 # Độ trễ mô phỏng sau khi đọc số dư, trước khi ghi; đặt 0 để tắt.
-TRANSACTION_DELAY = 3.0
+TRANSACTION_DELAY = 5.0
 
 # Peer chưa mở hoặc vừa ngắt kết nối được thử lại độc lập trong nền.
 NETWORK_RETRY_INTERVAL = 5.0
