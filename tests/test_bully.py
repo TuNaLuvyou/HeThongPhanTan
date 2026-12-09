@@ -270,6 +270,7 @@ class BullyTest(unittest.TestCase):
         for node in mesh.nodes.values():
             node.bully.start()
             self.addCleanup(node.bully.stop)
+        mesh.nodes[2].bully.trigger_election("MANUAL")
         time.sleep(0.3)
 
         coordinators = [nid for nid in (1, 2) if mesh.nodes[nid].bully.is_coordinator()]

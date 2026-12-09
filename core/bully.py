@@ -102,7 +102,7 @@ class Bully:
     # ------------------------------------------------------------------
 
     def start(self) -> bool:
-        """Bật vòng canh nền và bắt đầu bầu coordinator lần đầu."""
+        """Bật vòng canh nền; bầu chọn sẽ chạy khi phát hiện peer hoặc hết thời gian chờ."""
         with self._election_lock:
             if self._stopped:
                 return False
@@ -114,7 +114,6 @@ class Bully:
             self._loop_thread = threading.Thread(target=self._main_loop, daemon=True)
             self._loop_thread.start()
 
-        self._start_election("STARTUP")
         return True
 
     def stop(self) -> None:
