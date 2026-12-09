@@ -189,10 +189,21 @@ class NodeRuntime:
     # Cập nhật trạng thái và số dư
     # ------------------------------------------------------------------
 
-    def _ui_log(self, message: str) -> None:
-        """Ghi log vừa ra file/màn hình vừa lên History Log của UI."""
+    def _ui_log(self, message: str, *, broadcast: bool = True) -> None:
+        """Ghi log vừa ra file/màn hình vừa lên History Log của UI và broadcast cho các peer."""
         log_event(self.node_id, "UI", message)
-        self.app.post_event("log", message)
+        self.app.post_event("log", f"[Nút {self.node_id}] {message}")
+        if broadcast:
+            self._broadcast_activity_log(message)
+
+    def _broadcast_activity_log(self, message: str) -> None:
+        """Gửi dòng nhật ký hoạt động tới các peer đang kết nối (không lặp lại)."""
+        payload = {"type": "ACTIVITY_LOG", "from": self.node_id, "message": message}
+        for peer_id in self.server.peer_ids():
+            try:
+                self.server.send(peer_id, payload)
+            except Exception:
+                pass
 
     def update_status(self) -> None:
         """Đẩy vai trò, coordinator và kiểm tra đổi coordinator lên UI."""
@@ -500,6 +511,13 @@ class NodeRuntime:
     def on_message(self, node_id: int, message: dict, peer_id, conn) -> None:
         """Xử lý một gói tin vừa nhận từ NetworkServer."""
         message_type = message.get("type")
+        if message_type == "ACTIVITY_LOG":
+            sender = message.get("from")
+            text = message.get("message")
+            if sender is not None and sender != self.node_id and text:
+                self.app.post_event("log", f"[Nút {sender}] {text}")
+            return
+
         if message_type == "BALANCE_CHANGED":
             sender = message.get("from")
             if sender != self.node_id and sender in self.server.peer_ids():
