@@ -182,24 +182,25 @@ class AppWindow:
         self.withdraw_button = ttk.Button(
             controls, text="Rút tiền", style="Fund.TButton", command=self._handle_withdraw,
         )
-        self.withdraw_button.grid(row=0, column=2, padx=(0, 8))
-        self.release_lock_button = ttk.Button(
-            controls, text="Rời miền găng", style="Fund.TButton",
-            command=self._handle_release_lock,
-        )
-        self.release_lock_button.grid(row=0, column=3)
+        self.withdraw_button.grid(row=0, column=2)
 
         self.hint_label = self._label(
             self.critical_frame, "Nhập số nguyên dương, ví dụ: 100000", size=10, color="#697586",
         )
         self.hint_label.pack(anchor="w", pady=(9, 0))
 
+        bottom_row = tk.Frame(action_frame, background="#FFFFFF")
+        bottom_row.pack(fill=tk.X, pady=(12, 0))
         self.transaction_status_var = tk.StringVar(value="Bạn chưa vào miền găng")
         self.transaction_status_label = self._label(
-            action_frame, size=11, color="#697586", bold=True,
-            textvariable=self.transaction_status_var, wraplength=520,
+            bottom_row, size=11, color="#697586", bold=True,
+            textvariable=self.transaction_status_var, wraplength=400,
         )
-        self.transaction_status_label.pack(anchor="w", pady=(12, 0))
+        self.transaction_status_label.pack(side=tk.LEFT, anchor="w")
+        self.release_lock_button = ttk.Button(
+            bottom_row, text="Rời miền găng", style="Fund.TButton",
+            command=self._handle_release_lock,
+        )
 
         self._set_lock_state("IDLE")
 
@@ -277,6 +278,8 @@ class AppWindow:
                 self.lease_label.pack(side=tk.RIGHT)
             self.lock_status_var.set("Trạng thái khóa: Đang giữ")
             self.lock_status_label.configure(foreground="#176B54")
+            if not self.release_lock_button.winfo_manager():
+                self.release_lock_button.pack(side=tk.RIGHT)
             if not self.lease_var.get():
                 self.lease_var.set("Thời gian giữ còn lại: --")
             self.lease_label.configure(foreground="#176B54")
@@ -286,6 +289,7 @@ class AppWindow:
         # Ngoài miền găng: ẩn toàn bộ vùng nhập giao dịch và ẩn số dư.
         self._transaction_busy = False
         self.critical_frame.pack_forget()
+        self.release_lock_button.pack_forget()
         self.lease_label.pack_forget()
         self.lease_var.set("")
         if not self.request_lock_button.winfo_manager():
