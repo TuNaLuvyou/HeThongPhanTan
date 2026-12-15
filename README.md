@@ -1,4 +1,4 @@
-# Hệ thống Quỹ chung Phân tán (Distributed Shared Fund)
+﻿# Hệ thống Quỹ chung Phân tán (Distributed Shared Fund)
 
 Hệ thống Quỹ chung Phân tán áp dụng giải thuật Bully và cơ chế loại trừ tương hỗ tập trung viết bằng Python 3.
 
@@ -9,9 +9,9 @@ Hệ thống Quỹ chung Phân tán áp dụng giải thuật Bully và cơ ch�
 | STT | Vai trò | Hệ điều hành | Họ tên | File phụ trách | Nhiệm vụ |
 |:---:|---|---|---|---|---|
 | 1 | Trưởng nhóm | macOS ARM | Trần Hoàng Đạt (N23DCCN009) | main.py, docs/, repo Git | Quản lý repo Git, thiết kế gói tin JSON (ghi vào docs/TECHS.md), lập trình main.py, tích hợp hệ thống. |
-| 2 | Thành viên 2 | macOS ARM | Sang Xuân Hùng (N23DCCN159) | core/bully/ (election.py, heartbeat.py) | Lập trình giải thuật Bully (ELECTION, ANSWER, COORDINATOR, heartbeat, Quorum & Epoch). |
-| 3 | Thành viên 3 | Linux 1 | Trần Trường Thuận (N23DCCN060) | core/network/ (connection.py, server.py, logger.py) | Lập trình tầng mạng Socket TCP (bind port theo ID, gửi/nhận JSON). |
-| 4 | Thành viên 4 | Linux 2 | Đặng Văn Thế (N23DCCN058) | core/bank/ (lock_manager.py, service.py), db/schema.sql, config.json | Lập trình Quỹ chung, truy cập DB và cơ chế khoá FIFO, Lock Lease, Fencing Token; quản lý IP/cấu hình mạng (ZeroTier). |
+| 2 | Thành viên 2 | macOS ARM | Sang Xuân Hùng (N23DCCN159) | core/bully/ | Lập trình giải thuật Bully (ELECTION, ANSWER, COORDINATOR, heartbeat, phát hiện coordinator lỗi). |
+| 3 | Thành viên 3 | Linux 1 | Trần Trường Thuận (N23DCCN060) | core/network/ | Lập trình tầng mạng Socket TCP (bind port theo ID, gửi/nhận JSON). |
+| 4 | Thành viên 4 | Linux 2 | Đặng Văn Thế (N23DCCN058) | core/bank/, db/schema.sql, config.json | Lập trình Quỹ chung, truy cập DB và cơ chế khoá loại trừ tương hỗ (lease, fencing token, hàng đợi bền vững); quản lý IP/cấu hình mạng (ZeroTier). |
 | 5 | Thành viên 5 | Windows 1 | Phạm Văn Đoàn (N23DCCN010) | ui/app_window.py | Lập trình giao diện Desktop Tkinter. |
 | 6 | Thành viên 6 | Windows 2 | Lê Huy Trường (N23DCCN064) | (kịch bản test, log, báo cáo) | Xây dựng kịch bản kiểm thử demo, thu thập log, viết báo cáo đồ án. |
 
@@ -82,9 +82,13 @@ Khi dùng chung DB, cần chờ các node kết nối và thống nhất điều
 
 Node bật vòng canh Bully ngay (bầu chọn khi phát hiện peer hoặc sau 6 giây chờ) và tự kết nối TCP theo cấu hình trong nền, không chờ đủ máy. Node có ID lớn nhất trong nhóm đã kết nối làm điều phối viên; node mở sau được nhận biết mà không cần khởi động lại các node cũ.
 
-Giao diện dùng Tkinter/ttk với tiếng Việt có dấu: số dư quỹ, vai trò hiện tại, nhập tiền nạp/rút và nhật ký có thời gian (các log hoạt động gắn tiền tố `[Nút <id>]` và được broadcast qua `ACTIVITY_LOG` tới các node đang kết nối). Sau giao dịch thành công, các node khác nhận thông báo `BALANCE_CHANGED` (kèm `version`) qua TCP và đọc lại số dư từ DB; các nút đang offline sẽ được ghi nhận để phát lại thông báo khi kết nối lại (`JOIN`/`HEARTBEAT_ACK`).
+Giao diện dùng Tkinter/ttk với tiếng Việt có dấu: thẻ **SỐ DƯ QUỸ** (mặc định ẩn `••••••••` khi ở ngoài miền găng), thẻ **VAI TRÒ HIỆN TẠI** (vai trò, điều phối viên và `Trạng thái khóa`), khu vực giao dịch hai pha theo miền găng và nhật ký có thời gian (các log hoạt động gắn tiền tố `[Nút <id>]` và được broadcast qua `ACTIVITY_LOG` tới các node đang kết nối).
 
-Nạp/rút mặc định chờ mô phỏng **5 giây sau khi đọc số dư, trước khi ghi DB**, hiển thị đếm ngược trên giao diện để quan sát người giữ quyền và FIFO. Node đang xếp hàng chỉ hiện chờ quyền; khi được cấp mới bắt đầu đếm. Hai nút giao dịch của node đang chờ/đang chạy được vô hiệu hoá; giao diện và các node khác vẫn hoạt động. Đổi `TRANSACTION_DELAY` trong `main.py` nếu cần thời gian khác, hoặc đặt `0` để tắt. Mutex nội bộ chỉ bảo vệ trạng thái cấp quyền, không giữ trong thời gian mô phỏng.
+Quy trình giao dịch theo **miền găng (Critical Section)** và **Idle Timeout Lease (`15.0s`)**:
+1. **Ngoài miền găng (`IDLE`)**: số dư bị ẩn (`••••••••`, `"Vào miền găng để xem số dư"`), ẩn ô nhập tiền và nút Nạp/Rút; giao dịch hiển thị nút **"Vào miền găng"** và dòng `"Bạn chưa vào miền găng"`.
+2. **Xin vào miền găng (`REQUEST` → `GRANT` / `QUEUED`)**: bấm **"Vào miền găng"** để gửi `REQUEST`; coordinator cấp quyền theo thứ tự FIFO (`GRANT` kèm `fencing_token` hoặc `QUEUED`).
+3. **Trong miền găng (`GRANTED`)**: hiển thị số dư quỹ thực tế, đồng hồ đếm ngược thời gian giữ còn lại (`15s`), ô nhập số tiền và các nút **Nạp tiền**, **Rút tiền**, **Rời miền găng**. Các giao dịch nạp/rút chạy ngay lập tức (không còn độ trễ mô phỏng 5 giây, `TRANSACTION_DELAY = 0.0`) và có thể thực hiện nhiều lần liên tiếp. Sau mỗi giao dịch trong miền găng (kể cả rút tiền bị từ chối vì thiếu số dư, trừ lỗi `StaleFencingTokenError`), node gửi `RENEW_LOCK` để gia hạn trượt lease thêm `15.0s`. Sau giao dịch thành công, `BALANCE_CHANGED` được phát tới các node khác (kèm phát lại nếu peer kết nối lại), nhưng chỉ node đang trong miền găng mới đọc và hiển thị số dư.
+4. **Rời miền găng (`RELEASE`) hoặc hết hạn nhàn rỗi (`15.0s`)**: bấm **"Rời miền găng"** để trả khoá, hoặc hệ thống tự thu hồi sau `15.0s` không phát sinh giao dịch mới (coordinator kiểm tra `expire_stale_lock()` mỗi `1.0s`), đưa giao diện về lại trạng thái ẩn số dư (`••••••••`). Mọi cập nhật DB đều kiểm tra `WHERE id = 1 AND fencing_token <= %s` và ném `StaleFencingTokenError` nếu token đã lỗi thời.
 
 ### Kiểm thử
 
@@ -92,7 +96,7 @@ Nạp/rút mặc định chờ mô phỏng **5 giây sau khi đọc số dư, tr
 python -m unittest discover -s tests
 ```
 
-Trên macOS ngoài venv, dùng `python3`. Bộ test hiện có **75 test**, không yêu cầu DB thật hay mở cửa sổ, gồm tự kết nối TCP theo cấu hình, node mở sau, nhiều luồng xin/trả quyền, đếm ngược trước khi ghi DB, Lock Lease, Fencing Token, Quorum và phát lại `BALANCE_CHANGED`. Xem [kịch bản kiểm thử](docs/TESTING.md) để thử giao diện, DB và ZeroTier; xem [giao thức](docs/TECHS.md) và [luồng hoạt động](docs/FLOWS.md) để hiểu cách xử lý.
+Trên macOS ngoài venv, dùng `python3`. Bộ test hiện có **78 test**, không yêu cầu DB thật hay mở cửa sổ, gồm tự kết nối TCP theo cấu hình, node mở sau, nhiều luồng xin/trả quyền, miền găng hai pha, gia hạn trượt `15.0s`, fencing token và ẩn số dư ngoài miền găng. Xem [kịch bản kiểm thử](docs/TESTING.md) để thử giao diện, DB và ZeroTier; xem [giao thức](docs/TECHS.md) và [luồng hoạt động](docs/FLOWS.md) để hiểu cách xử lý.
 
 Để chỉ xem giao diện, không kết nối DB hay mạng:
 
@@ -100,7 +104,7 @@ Trên macOS ngoài venv, dùng `python3`. Bộ test hiện có **75 test**, khô
 python -m ui.app_window
 ```
 
-Chế độ xem riêng giao diện chỉ ghi nhận thao tác mẫu, không thực hiện giao dịch thật.
+Chế độ xem riêng giao diện chỉ ghi nhận thao tác mẫu (mặc định ở trạng thái `IDLE` với số dư ẩn `••••••••`), không thực hiện giao dịch thật. Khi chạy thật, hệ thống tự động thu hồi khoá nếu node giữ quyền nhàn rỗi hoặc crash quá `15.0` giây (`LOCK_LEASE_SECONDS`) và chặn ghi trễ bằng `fencing_token` (`StaleFencingTokenError`).
 
 ### Cấu trúc thư mục
 

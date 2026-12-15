@@ -21,11 +21,15 @@ class AppWindow:
         self.root.configure(background="#F5F6F8")
         self._font = tkfont.nametofont("TkDefaultFont").actual("family")
         self._log_count = 0
+        self._lock_state = "IDLE"
+        self._transaction_busy = False
         self._event_queue: queue.Queue = queue.Queue()
 
         # Callback do main.py gắn vào sau khi khởi tạo.
         self.on_deposit: Optional[Callable[[int], None]] = None
         self.on_withdraw: Optional[Callable[[int], None]] = None
+        self.on_request_lock: Optional[Callable[[], None]] = None
+        self.on_release_lock: Optional[Callable[[], None]] = None
 
         self._build_ui()
         self._poll_queue()
@@ -115,12 +119,12 @@ class AppWindow:
         self._label(balance_card, "SỐ DƯ QUỸ", size=10, color="#697586", bold=True).pack(anchor="w")
         balance_row = tk.Frame(balance_card, background="#FFFFFF")
         balance_row.pack(fill=tk.X, pady=(10, 8))
-        self.balance_var = tk.StringVar(value="—")
+        self.balance_var = tk.StringVar(value="••••••••")
         self._label(
             balance_row, size=32, bold=True, color="#176B54", textvariable=self.balance_var,
         ).pack(side=tk.LEFT)
         self._label(balance_row, "VND", size=10, color="#697586").pack(side=tk.LEFT, padx=(8, 0), anchor="s", pady=7)
-        self.updated_var = tk.StringVar(value="Chưa nhận dữ liệu số dư")
+        self.updated_var = tk.StringVar(value="Vào miền găng để xem số dư")
         self._label(balance_card, size=10, color="#697586", textvariable=self.updated_var).pack(anchor="w")
 
         status_card = self._card(overview)
@@ -128,20 +132,47 @@ class AppWindow:
         self._label(status_card, "VAI TRÒ HIỆN TẠI", size=10, color="#697586", bold=True).pack(anchor="w")
         self.role_var = tk.StringVar(value="Nút bình thường")
         self.role_label = self._label(status_card, size=15, bold=True, textvariable=self.role_var)
-        self.role_label.pack(anchor="w", pady=(12, 14))
+        self.role_label.pack(anchor="w", pady=(12, 10))
         self.coordinator_var = tk.StringVar(value="Điều phối viên: chưa xác định")
         self._label(status_card, size=10, color="#697586", textvariable=self.coordinator_var).pack(anchor="w")
+        self.lock_status_var = tk.StringVar(value="Trạng thái khóa: Không giữ")
+        self.lock_status_label = self._label(
+            status_card, size=10, color="#697586", bold=True, textvariable=self.lock_status_var,
+        )
+        self.lock_status_label.pack(anchor="w", pady=(6, 0))
 
     def _build_action_area(self) -> None:
-        """Khu vực nhập số tiền và bấm Nạp/Rút."""
+        """Khu vực vào/rời miền găng, nhập số tiền và bấm Nạp/Rút."""
         action_frame = self._card(self.content)
         action_frame.pack(fill=tk.X, pady=(0, 22))
-        self._label(action_frame, "Giao dịch", size=14, bold=True).pack(anchor="w")
-        self._label(action_frame, "Số tiền (VND)", size=10, color="#697586").pack(anchor="w", pady=(14, 7))
-        controls = tk.Frame(action_frame, background="#FFFFFF")
+
+        action_header = tk.Frame(action_frame, background="#FFFFFF")
+        action_header.pack(fill=tk.X)
+        self._label(action_header, "Giao dịch", size=14, bold=True).pack(side=tk.LEFT)
+        self.lease_var = tk.StringVar(value="")
+        self.lease_label = self._label(
+            action_header, size=10, color="#176B54", bold=True, textvariable=self.lease_var,
+        )
+
+        # Vùng nội dung động thay đổi theo trạng thái miền găng.
+        self.action_body = tk.Frame(action_frame, background="#FFFFFF")
+        self.action_body.pack(fill=tk.X)
+
+        self.request_lock_button = ttk.Button(
+            self.action_body, text="Vào miền găng", style="Deposit.Fund.TButton",
+            command=self._handle_request_lock,
+        )
+
+        self.critical_frame = tk.Frame(self.action_body, background="#FFFFFF")
+        self.amount_label = self._label(
+            self.critical_frame, "Số tiền (VND)", size=10, color="#697586",
+        )
+        self.amount_label.pack(anchor="w", pady=(14, 7))
+
+        controls = tk.Frame(self.critical_frame, background="#FFFFFF")
         controls.pack(fill=tk.X)
         controls.columnconfigure(0, weight=1)
-        self.amount_entry = ttk.Entry(controls, style="Fund.TEntry", width=16, font=(self._font, 14))
+        self.amount_entry = ttk.Entry(controls, style="Fund.TEntry", width=14, font=(self._font, 14))
         self.amount_entry.grid(row=0, column=0, sticky="ew", padx=(0, 12))
         self.amount_entry.bind("<KeyRelease>", self._format_amount_entry)
         self.deposit_button = ttk.Button(
@@ -151,15 +182,26 @@ class AppWindow:
         self.withdraw_button = ttk.Button(
             controls, text="Rút tiền", style="Fund.TButton", command=self._handle_withdraw,
         )
-        self.withdraw_button.grid(row=0, column=2)
-        self._label(
-            action_frame, "Nhập số nguyên dương, ví dụ: 100000", size=10, color="#697586",
-        ).pack(anchor="w", pady=(9, 0))
-        self.transaction_status_var = tk.StringVar(value="Sẵn sàng giao dịch")
-        self._label(
-            action_frame, size=11, color="#176B54", bold=True,
+        self.withdraw_button.grid(row=0, column=2, padx=(0, 8))
+        self.release_lock_button = ttk.Button(
+            controls, text="Rời miền găng", style="Fund.TButton",
+            command=self._handle_release_lock,
+        )
+        self.release_lock_button.grid(row=0, column=3)
+
+        self.hint_label = self._label(
+            self.critical_frame, "Nhập số nguyên dương, ví dụ: 100000", size=10, color="#697586",
+        )
+        self.hint_label.pack(anchor="w", pady=(9, 0))
+
+        self.transaction_status_var = tk.StringVar(value="Bạn chưa vào miền găng")
+        self.transaction_status_label = self._label(
+            action_frame, size=11, color="#697586", bold=True,
             textvariable=self.transaction_status_var, wraplength=520,
-        ).pack(anchor="w", pady=(12, 0))
+        )
+        self.transaction_status_label.pack(anchor="w", pady=(12, 0))
+
+        self._set_lock_state("IDLE")
 
     def _build_log_area(self) -> None:
         """Cột nhật ký bên trái, kéo dài theo chiều cao cửa sổ."""
@@ -206,6 +248,64 @@ class AppWindow:
 
         self.root.after(100, self._poll_queue)
 
+    def _hide_balance(self) -> None:
+        """Ẩn số dư quỹ khi nút không giữ quyền miền găng."""
+        self.balance_var.set("••••••••")
+        self.updated_var.set("Vào miền găng để xem số dư")
+
+    def _apply_transaction_busy(self, is_busy: bool) -> None:
+        """Khóa hoặc mở khóa các nút thao tác trong miền găng."""
+        self._transaction_busy = bool(is_busy)
+        state = "disabled" if self._transaction_busy else "normal"
+        self.deposit_button.configure(state=state)
+        self.withdraw_button.configure(state=state)
+        self.release_lock_button.configure(state=state)
+
+    def _set_lock_state(self, lock_state: str) -> None:
+        """Chuyển đổi giao diện theo trạng thái miền găng (IDLE/REQUESTING/QUEUED/GRANTED)."""
+        normalized = str(lock_state).upper()
+        if normalized not in ("IDLE", "REQUESTING", "QUEUED", "GRANTED"):
+            normalized = "IDLE"
+
+        self._lock_state = normalized
+
+        if normalized == "GRANTED":
+            self.request_lock_button.pack_forget()
+            if not self.critical_frame.winfo_manager():
+                self.critical_frame.pack(fill=tk.X)
+            if not self.lease_label.winfo_manager():
+                self.lease_label.pack(side=tk.RIGHT)
+            self.lock_status_var.set("Trạng thái khóa: Đang giữ")
+            self.lock_status_label.configure(foreground="#176B54")
+            if not self.lease_var.get():
+                self.lease_var.set("Thời gian giữ còn lại: --")
+            self.lease_label.configure(foreground="#176B54")
+            self._apply_transaction_busy(self._transaction_busy)
+            return
+
+        # Ngoài miền găng: ẩn toàn bộ vùng nhập giao dịch và ẩn số dư.
+        self._transaction_busy = False
+        self.critical_frame.pack_forget()
+        self.lease_label.pack_forget()
+        self.lease_var.set("")
+        if not self.request_lock_button.winfo_manager():
+            self.request_lock_button.pack(anchor="w", pady=(14, 0))
+
+        if normalized == "IDLE":
+            self.request_lock_button.configure(state="normal")
+            self.lock_status_var.set("Trạng thái khóa: Không giữ")
+            self.lock_status_label.configure(foreground="#697586")
+        elif normalized == "REQUESTING":
+            self.request_lock_button.configure(state="disabled")
+            self.lock_status_var.set("Trạng thái khóa: Đang xin quyền…")
+            self.lock_status_label.configure(foreground="#B45309")
+        else:
+            self.request_lock_button.configure(state="disabled")
+            self.lock_status_var.set("Trạng thái khóa: Đang xếp hàng…")
+            self.lock_status_label.configure(foreground="#B45309")
+
+        self._hide_balance()
+
     def _apply_event(self, kind: str, payload) -> None:
         """Áp dụng một sự kiện lên widget tương ứng."""
         if kind == "log":
@@ -218,12 +318,32 @@ class AppWindow:
         elif kind == "balance":
             self.balance_var.set(str(payload))
             self.updated_var.set(f"Cập nhật lúc {datetime.now():%H:%M:%S}")
+        elif kind == "balance_hidden":
+            self._hide_balance()
+        elif kind == "lock_state":
+            self._set_lock_state(str(payload))
+        elif kind == "lease_remaining":
+            if self._lock_state != "GRANTED":
+                return
+            seconds = max(0, int(payload)) if payload is not None else 0
+            color = "#B54738" if seconds <= 5 else "#176B54"
+            self.lock_status_var.set(f"Trạng thái khóa: Đang giữ ({seconds}s)")
+            self.lock_status_label.configure(foreground=color)
+            self.lease_var.set(f"Thời gian giữ còn lại: {seconds}s")
+            self.lease_label.configure(foreground=color)
         elif kind == "transaction_status":
-            self.transaction_status_var.set(str(payload))
+            text = str(payload)
+            self.transaction_status_var.set(text)
+            lowered = text.lower()
+            if any(word in lowered for word in ("lỗi", "thất bại", "không đủ", "hết hạn", "mất quyền")):
+                color = "#B54738"
+            elif text == "Bạn chưa vào miền găng":
+                color = "#697586"
+            else:
+                color = "#176B54"
+            self.transaction_status_label.configure(foreground=color)
         elif kind == "transaction_busy":
-            state = "disabled" if payload else "normal"
-            self.deposit_button.configure(state=state)
-            self.withdraw_button.configure(state=state)
+            self._apply_transaction_busy(bool(payload))
 
     def _append_log(self, line: str) -> None:
         """Thêm một dòng vào cuối Nhật ký hoạt động."""
@@ -292,6 +412,20 @@ class AppWindow:
 
         callback(amount)
 
+    def _handle_request_lock(self) -> None:
+        """Xử lý khi người dùng bấm nút Vào miền găng."""
+        if self.on_request_lock is None:
+            self._append_log("[Giao diện] Yêu cầu vào miền găng (chế độ xem trước, chưa tích hợp)")
+            return
+        self.on_request_lock()
+
+    def _handle_release_lock(self) -> None:
+        """Xử lý khi người dùng bấm nút Rời miền găng."""
+        if self.on_release_lock is None:
+            self._append_log("[Giao diện] Yêu cầu rời miền găng (chưa tích hợp)")
+            return
+        self.on_release_lock()
+
     def _handle_deposit(self) -> None:
         self._submit_transaction("nạp", self.on_deposit)
 
@@ -306,10 +440,12 @@ def run_standalone(node_id: int = 0) -> None:
     root = tk.Tk()
     app = AppWindow(root, node_id)
 
-    app.post_event("log", f"Giao diện khởi động cho nút {node_id}")
+    app.post_event("log", f"Giao diện khởi động cho nút {node_id} (chế độ xem trước)")
     app.post_event("role", "Nút bình thường")
     app.post_event("coordinator", "chưa xác định")
-    app.post_event("balance", "10,000,000")
+    app.post_event("lock_state", "IDLE")
+    app.post_event("balance_hidden")
+    app.post_event("transaction_status", "Bạn chưa vào miền găng")
 
     root.mainloop()
 

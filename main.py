@@ -13,7 +13,13 @@ import time
 import tkinter as tk
 from typing import Optional
 
-from core.bank import GRANTED, QUEUED, BankService
+from core.bank import (
+    GRANTED,
+    LOCK_LEASE_SECONDS,
+    QUEUED,
+    BankService,
+    StaleFencingTokenError,
+)
 from core.bully import (
     ANSWER,
     COORDINATOR,
@@ -34,10 +40,9 @@ BULLY_MESSAGE_TYPES = (
 )
 
 REQUEST_REPLY_TIMEOUT = 10.0
-STATUS_UPDATE_INTERVAL = 2.0
-TRANSACTION_DELAY = 5.0
+STATUS_UPDATE_INTERVAL = 1.0
+TRANSACTION_DELAY = 0.0
 NETWORK_RETRY_INTERVAL = 5.0
-LEASE_RENEW_INTERVAL = 5.0
 
 
 class NodeRuntime:
@@ -71,10 +76,10 @@ class NodeRuntime:
         self._balance_sync_lock = threading.Lock()
         self._stop_event = threading.Event()
 
-        self._pending_type: Optional[str] = None
-        self._pending_amount: int = 0
-        self._pending_sent_at: Optional[float] = None
-        self._pending_fencing_token: Optional[int] = None
+        self._lock_state: str = "IDLE"
+        self._lock_sent_at: Optional[float] = None
+        self._fencing_token: Optional[int] = None
+        self._lease_deadline: Optional[float] = None
         self._transaction_running: bool = False
 
         self._balance_version: int = 0
@@ -88,9 +93,15 @@ class NodeRuntime:
 
     def start(self) -> None:
         """Bật Bully ngay; tự kết nối TCP theo cấu hình trong nền."""
+        self.app.on_request_lock = self.request_lock_access
+        self.app.on_release_lock = self.release_lock_access
         self.app.on_deposit = lambda amount: self.request_transaction("DEPOSIT", amount)
         self.app.on_withdraw = lambda amount: self.request_transaction("WITHDRAW", amount)
         self.server.set_message_handler(self.on_message)
+
+        self.app.post_event("lock_state", "IDLE")
+        self.app.post_event("balance_hidden")
+        self.app.post_event("transaction_status", "Bạn chưa vào miền găng")
 
         threading.Thread(target=self._start_services, daemon=True).start()
         threading.Thread(target=self._periodic_update, daemon=True).start()
@@ -99,6 +110,15 @@ class NodeRuntime:
         """Dừng mọi dịch vụ và đóng cửa sổ."""
         self._stop_event.set()
         self._ui_log("Đang dừng nút...")
+        with self._pending_lock:
+            has_lock = self._lock_state == "GRANTED"
+            if has_lock:
+                self._clear_lock_state_locked()
+        if has_lock:
+            try:
+                self.release_lock()
+            except Exception as exc:
+                log_event(self.node_id, "RELEASE_ON_SHUTDOWN_ERROR", str(exc))
         try:
             self.bully.stop()
             self.server.stop()
@@ -148,8 +168,11 @@ class NodeRuntime:
                         expired_holder, next_holder = expired
                         self._ui_log(f"[Khoá] Thu hồi khoá quá hạn của nút {expired_holder}")
                         self._deliver_next(expired_holder, next_holder)
+                        if expired_holder == self.node_id:
+                            self._handle_local_lease_expired(call_release=False)
                 self.update_status()
                 self._check_pending_timeout()
+                self._check_local_lease_expiry()
             except Exception as exc:
                 log_event(self.node_id, "PERIODIC_ERROR", str(exc))
 
@@ -201,7 +224,7 @@ class NodeRuntime:
     ) -> None:
         """Giữ chỗ và gửi lại REQUEST sạch sẽ nếu coordinator đổi khi đang chờ."""
         with self._pending_lock:
-            is_waiting = self._pending_type is not None and not self._transaction_running
+            is_waiting = self._lock_state in ("REQUESTING", "QUEUED")
         coordinator_changed = (
             self._last_coordinator_id is not None
             and coordinator_id is not None
@@ -215,25 +238,39 @@ class NodeRuntime:
             "gửi lại yêu cầu xin quyền"
         )
         with self._pending_lock:
-            self._pending_sent_at = time.monotonic()
+            self._lock_state = "REQUESTING"
+            self._lock_sent_at = time.monotonic()
         if is_coordinator:
             result = self.bank.request_lock(self.node_id)
             self._on_lock_request(self.node_id, result)
         else:
-            self.server.send(coordinator_id, {"type": "REQUEST", "from": self.node_id})
+            if not self.server.send(coordinator_id, {"type": "REQUEST", "from": self.node_id}):
+                self._ui_log("Không gửi được yêu cầu xin quyền, bắt đầu bầu chọn")
+                self.bully.trigger_election("REQUEST_SEND_FAIL")
 
     # --- Lock & Lease ---
+
+    def _lease_seconds(self) -> float:
+        """Lấy thời hạn lease cấu hình từ BankService (mặc định 15.0s)."""
+        return float(getattr(self.bank, "lease_seconds", LOCK_LEASE_SECONDS))
+
+    def _clear_lock_state_locked(self) -> None:
+        """Đưa trạng thái khoá cục bộ về IDLE (gọi khi đang giữ _pending_lock)."""
+        self._lock_state = "IDLE"
+        self._lock_sent_at = None
+        self._fencing_token = None
+        self._lease_deadline = None
 
     def _mark_acknowledged(self) -> None:
         """Coordinator đã phản hồi: ngừng đếm timeout cho REQUEST."""
         with self._pending_lock:
-            self._pending_sent_at = None
+            self._lock_sent_at = None
 
     def _check_pending_timeout(self) -> None:
         """Phát hiện coordinator im lặng khi REQUEST quá hạn không được trả lời."""
         with self._pending_lock:
-            is_waiting = self._pending_type is not None
-            sent_at = self._pending_sent_at
+            is_waiting = self._lock_state == "REQUESTING"
+            sent_at = self._lock_sent_at
         if not is_waiting or sent_at is None:
             return
         if time.monotonic() - sent_at < REQUEST_REPLY_TIMEOUT:
@@ -242,6 +279,44 @@ class NodeRuntime:
         self._mark_acknowledged()
         self._ui_log("Điều phối viên không phản hồi, bắt đầu bầu chọn")
         self.bully.trigger_election("REQUEST_NO_REPLY")
+
+    def _handle_local_lease_expired(self, call_release: bool = True) -> None:
+        """Rời miền găng khi hết thời gian nhàn rỗi và cập nhật giao diện về IDLE."""
+        with self._pending_lock:
+            if self._lock_state != "GRANTED" or self._transaction_running:
+                return
+            self._clear_lock_state_locked()
+
+        self._ui_log("[Khoá] Hết thời gian nhàn rỗi (15s), đã tự rời miền găng")
+        if call_release:
+            self.release_lock()
+        self.app.post_event("lock_state", "IDLE")
+        self.app.post_event("balance_hidden")
+        self.app.post_event(
+            "transaction_status",
+            "Hết thời gian nhàn rỗi (15s), đã tự rời miền găng",
+        )
+
+    def _check_local_lease_expiry(self) -> None:
+        """Cập nhật đếm ngược lease mỗi giây và tự rời miền găng khi quá hạn nhàn rỗi."""
+        expired = False
+        remaining_seconds: Optional[int] = None
+        with self._pending_lock:
+            if self._lock_state != "GRANTED" or self._lease_deadline is None:
+                return
+            remaining = self._lease_deadline - time.monotonic()
+            if remaining <= 0 and not self._transaction_running:
+                expired = True
+            else:
+                remaining_seconds = max(0, math.ceil(remaining))
+
+        if expired:
+            should_release = True
+            if self.bully.is_coordinator() and hasattr(self.bank, "get_lock_state"):
+                should_release = self.bank.get_lock_state().get("holder") == self.node_id
+            self._handle_local_lease_expired(call_release=should_release)
+        elif remaining_seconds is not None:
+            self.app.post_event("lease_remaining", remaining_seconds)
 
     def _on_lock_request(self, requester: int, result: str) -> None:
         """Coordinator xử lý kết quả request_lock (GRANTED hoặc QUEUED)."""
@@ -255,7 +330,11 @@ class NodeRuntime:
             return
         if requester == self.node_id:
             self._mark_acknowledged()
-            self.app.post_event("transaction_status", "Đang xếp hàng chờ quyền giao dịch…")
+            with self._pending_lock:
+                if self._lock_state == "REQUESTING":
+                    self._lock_state = "QUEUED"
+            self.app.post_event("lock_state", "QUEUED")
+            self.app.post_event("transaction_status", "Đang xếp hàng chờ vào miền găng…")
         else:
             self.server.send(requester, {"type": "QUEUED", "from": self.node_id})
 
@@ -275,7 +354,7 @@ class NodeRuntime:
             self._deliver_next(requester, next_holder)
 
     def _renew_lock(self) -> None:
-        """Gia hạn lease khoá trong lúc giao dịch đang chờ ghi."""
+        """Gia hạn lease khoá cho node đang giữ miền găng."""
         if self.bully.is_coordinator():
             self.bank.renew_lock(self.node_id)
             return
@@ -296,6 +375,50 @@ class NodeRuntime:
         if not self.server.send(coordinator_id, {"type": "RELEASE", "from": self.node_id}):
             self._ui_log("Không trả được quyền, điều phối viên có thể đã tắt")
 
+    def request_lock_access(self) -> None:
+        """Người dùng bấm Vào miền găng: gửi REQUEST tới coordinator."""
+        coordinator_id = self.bully.coordinator_id
+        if coordinator_id is None:
+            self._ui_log("Chưa xác định điều phối viên, không thể xin quyền")
+            self.app.post_event("transaction_status", "Chưa xác định điều phối viên")
+            return
+
+        with self._pending_lock:
+            if self._lock_state != "IDLE":
+                self._ui_log("Đang chờ hoặc đã vào miền găng, vui lòng đợi")
+                return
+            self._lock_state = "REQUESTING"
+            self._lock_sent_at = time.monotonic()
+            self._fencing_token = None
+            self._lease_deadline = None
+
+        self._last_coordinator_id = coordinator_id
+        self.app.post_event("lock_state", "REQUESTING")
+        self.app.post_event("transaction_status", "Đang gửi yêu cầu vào miền găng…")
+        self._ui_log(f"Gửi yêu cầu xin vào miền găng tới điều phối viên {coordinator_id}")
+
+        if self.bully.is_coordinator():
+            result = self.bank.request_lock(self.node_id)
+            self._on_lock_request(self.node_id, result)
+            return
+
+        if not self.server.send(coordinator_id, {"type": "REQUEST", "from": self.node_id}):
+            self._ui_log("Không gửi được yêu cầu xin quyền, bắt đầu bầu chọn")
+            self.bully.trigger_election("REQUEST_SEND_FAIL")
+
+    def release_lock_access(self) -> None:
+        """Người dùng bấm Rời miền găng: trả khoá và ẩn số dư."""
+        with self._pending_lock:
+            if self._lock_state != "GRANTED" or self._transaction_running:
+                return
+            self._clear_lock_state_locked()
+
+        self._ui_log("[Khoá] Rời miền găng, trả quyền truy cập")
+        self.release_lock()
+        self.app.post_event("lock_state", "IDLE")
+        self.app.post_event("balance_hidden")
+        self.app.post_event("transaction_status", "Bạn chưa vào miền găng")
+
     def _deliver_next(self, holder: int, next_holder) -> None:
         """Coordinator ghi nhận trả khoá và cấp tiếp cho node kế trong hàng đợi FIFO."""
         self._ui_log(
@@ -312,90 +435,54 @@ class NodeRuntime:
         return "nạp" if tx_type == "DEPOSIT" else "rút"
 
     def request_transaction(self, tx_type: str, amount: int) -> None:
-        """Người dùng bấm Nạp/Rút: gửi REQUEST tới coordinator."""
-        coordinator_id = self.bully.coordinator_id
-        if coordinator_id is None:
-            self._ui_log("Chưa xác định điều phối viên, không thể xin quyền")
-            return
-
+        """Người dùng bấm Nạp/Rút trong miền găng: chạy giao dịch ngay."""
         with self._pending_lock:
-            if self._pending_type is not None:
-                self._ui_log("Đang chờ quyền cho giao dịch trước, vui lòng đợi")
+            if self._lock_state != "GRANTED":
+                self._ui_log("Bạn chưa vào miền găng, không thể thực hiện giao dịch")
+                self.app.post_event("transaction_status", "Bạn chưa vào miền găng")
                 return
-            self._pending_type = tx_type
-            self._pending_amount = amount
-            self._pending_sent_at = time.monotonic()
+            if self._transaction_running:
+                self._ui_log("Đang xử lý giao dịch trước, vui lòng đợi")
+                return
+            self._transaction_running = True
+            fencing_token = self._fencing_token
 
-        self._last_coordinator_id = coordinator_id
         action = self._tx_label(tx_type)
         self.app.post_event("transaction_busy", True)
-        self.app.post_event("transaction_status", f"Đang chờ quyền {action} {amount:,} VND…")
-        self._ui_log(
-            f"Gửi yêu cầu xin quyền tới điều phối viên {coordinator_id} ({action} {amount:,})"
-        )
-
-        if self.bully.is_coordinator():
-            result = self.bank.request_lock(self.node_id)
-            self._on_lock_request(self.node_id, result)
-            return
-
-        if not self.server.send(coordinator_id, {"type": "REQUEST", "from": self.node_id}):
-            self._ui_log("Không gửi được yêu cầu xin quyền, bắt đầu bầu chọn")
-            self.bully.trigger_election("REQUEST_SEND_FAIL")
-
-    def _handle_grant_lock(self, fencing_token: Optional[int] = None) -> None:
-        """Nhận GRANT: chạy giao dịch đang chờ trong thread nền."""
-        self._mark_acknowledged()
-        with self._pending_lock:
-            if self._transaction_running:
-                return
-            tx_type = self._pending_type
-            amount = self._pending_amount
-            if tx_type:
-                self._transaction_running = True
-                self._pending_fencing_token = fencing_token
-
-        if not tx_type:
-            self._ui_log("[Khoá] Nhận quyền nhưng không còn giao dịch chờ, trả quyền ngay")
-            self.release_lock()
-            return
-
-        self._ui_log(f"[Khoá] Được cấp quyền, thực hiện {self._tx_label(tx_type)} {amount:,}")
-        self.app.post_event("transaction_status", "Đã được cấp quyền, đang đọc số dư…")
+        self.app.post_event("transaction_status", f"Đang {action} {amount:,} VND…")
+        self._ui_log(f"[Giao dịch] Thực hiện {action} {amount:,} VND")
         threading.Thread(
             target=self._do_transaction,
             args=(tx_type, amount, fencing_token),
             daemon=True,
         ).start()
 
-    def _wait_transaction_delay(self, tx_type: str, amount: int) -> None:
-        """Đếm ngược trước khi ghi DB và gia hạn lease định kỳ."""
-        action = self._tx_label(tx_type)
-        deadline = time.monotonic() + self.transaction_delay
-        lease_seconds = getattr(self.bank, "lease_seconds", LEASE_RENEW_INTERVAL)
-        renew_interval = min(LEASE_RENEW_INTERVAL, max(1.0, lease_seconds / 3.0))
-        last_renew = time.monotonic()
+    def _handle_grant_lock(self, fencing_token: Optional[int] = None) -> None:
+        """Nhận GRANT: chuyển sang miền găng nếu đang chờ, ngược lại trả khoá ngay."""
+        self._mark_acknowledged()
+        lease_seconds = self._lease_seconds()
+        with self._pending_lock:
+            if self._lock_state == "GRANTED" and fencing_token == self._fencing_token:
+                return
+            if self._lock_state not in ("REQUESTING", "QUEUED"):
+                is_orphan = True
+            else:
+                is_orphan = False
+                self._lock_state = "GRANTED"
+                self._fencing_token = fencing_token
+                self._lock_sent_at = None
+                self._lease_deadline = time.monotonic() + lease_seconds
 
-        while True:
-            if self._stop_event.is_set():
-                raise RuntimeError("Nút đã dừng, huỷ giao dịch trước khi ghi")
-            now = time.monotonic()
-            if now - last_renew >= renew_interval:
-                self._renew_lock()
-                last_renew = now
-            remaining = deadline - now
-            if remaining <= 0:
-                break
-            self.app.post_event(
-                "transaction_status",
-                f"Đang {action} {amount:,} VND — còn {math.ceil(remaining)} giây",
-            )
-            self._stop_event.wait(min(1.0, remaining))
+        if is_orphan:
+            self._ui_log("[Khoá] Nhận GRANT nhưng không ở trạng thái chờ, trả quyền ngay")
+            self.release_lock()
+            return
 
-        self.app.post_event(
-            "transaction_status",
-            f"Đang {action} {amount:,} VND — còn 0 giây, đang ghi dữ liệu…",
-        )
+        self._ui_log("[Khoá] Đã được cấp quyền vào miền găng")
+        self.app.post_event("lock_state", "GRANTED")
+        self.app.post_event("lease_remaining", math.ceil(lease_seconds))
+        self.app.post_event("transaction_status", "Đã vào miền găng, sẵn sàng giao dịch")
+        self.refresh_balance_async()
 
     def _do_transaction(
         self,
@@ -403,27 +490,26 @@ class NodeRuntime:
         amount: int,
         fencing_token: Optional[int] = None,
     ) -> None:
-        """Thực hiện giao dịch kèm fencing_token rồi trả khoá và phát BALANCE_CHANGED."""
+        """Thực hiện giao dịch ngay với fencing_token và gia hạn lease trượt."""
         succeeded = False
+        stale_token = False
+        had_error = False
         action = self._tx_label(tx_type).capitalize()
         if fencing_token is None:
             with self._pending_lock:
-                fencing_token = self._pending_fencing_token
-
-        def before_write() -> None:
-            self._wait_transaction_delay(tx_type, amount)
+                fencing_token = self._fencing_token
 
         try:
             bank_fn = self.bank.deposit if tx_type == "DEPOSIT" else self.bank.withdraw
-            kwargs = {"before_write": before_write}
+            kwargs = {}
             if fencing_token is not None:
                 kwargs["fencing_token"] = fencing_token
-            succeeded = bank_fn(self.node_id, amount, **kwargs)
+            succeeded = bool(bank_fn(self.node_id, amount, **kwargs))
 
             failure_detail = (
                 ""
                 if tx_type == "DEPOSIT"
-                else " (số dư không đủ, số tiền không hợp lệ hoặc fencing token cũ)"
+                else " (số dư không đủ hoặc số tiền không hợp lệ)"
             )
             message = (
                 f"{action} {amount:,} thành công"
@@ -432,24 +518,42 @@ class NodeRuntime:
             )
             self._ui_log(f"[Giao dịch] {message}")
             self.app.post_event("transaction_status", message)
+        except StaleFencingTokenError as exc:
+            stale_token = True
+            with self._pending_lock:
+                self._clear_lock_state_locked()
+                self._transaction_running = False
+            self._ui_log(f"[Giao dịch] Fencing token hết hạn: {exc}")
+            self.app.post_event("lock_state", "IDLE")
+            self.app.post_event("balance_hidden")
+            self.app.post_event(
+                "transaction_status",
+                "Mất quyền miền găng do hết hạn lease",
+            )
         except Exception as exc:
+            had_error = True
             self._ui_log(f"[Giao dịch] Lỗi giao dịch: {exc}")
             self.app.post_event("transaction_status", f"Giao dịch thất bại: {exc}")
         finally:
-            # Xoá đơn trước khi trả khoá để tránh nhận lại quyền ngay lập tức cho cùng đơn.
             with self._pending_lock:
-                self._pending_type = None
-                self._pending_amount = 0
-                self._pending_sent_at = None
-                self._pending_fencing_token = None
                 self._transaction_running = False
-            try:
-                self.release_lock()
-            finally:
-                self.app.post_event("transaction_busy", False)
-                self.refresh_balance_async()
+            self.app.post_event("transaction_busy", False)
+
+        if stale_token or had_error:
+            return
+
+        # Gia hạn lease trượt cho cả giao dịch hợp lệ lẫn rút tiền thất bại vì thiếu số dư.
+        lease_seconds = self._lease_seconds()
+        with self._pending_lock:
+            still_granted = self._lock_state == "GRANTED"
+            if still_granted:
+                self._lease_deadline = time.monotonic() + lease_seconds
+        if still_granted:
+            self._renew_lock()
+            self.app.post_event("lease_remaining", math.ceil(lease_seconds))
 
         if succeeded:
+            self.refresh_balance_async()
             self._broadcast_balance_changed()
 
     # --- Balance Sync & Replay ---
@@ -460,11 +564,22 @@ class NodeRuntime:
 
     def _refresh_balance(self) -> None:
         with self._balance_refresh_lock:
+            with self._pending_lock:
+                is_granted = self._lock_state == "GRANTED"
+            if not is_granted:
+                self.app.post_event("balance_hidden")
+                return
             try:
                 balance = self.bank.get_balance()
-                self.app.post_event("balance", f"{balance:,}")
             except Exception as exc:
                 self._ui_log(f"[CSDL] Lỗi đọc số dư: {exc}")
+                return
+            with self._pending_lock:
+                still_granted = self._lock_state == "GRANTED"
+            if still_granted:
+                self.app.post_event("balance", f"{balance:,}")
+            else:
+                self.app.post_event("balance_hidden")
 
     def _broadcast_balance_changed(self) -> None:
         """Báo các nút đọc lại DB sau commit; ghi nhận peer offline để phát lại."""
@@ -516,8 +631,13 @@ class NodeRuntime:
             if sender != self.node_id and sender in self.server.peer_ids():
                 with self._balance_sync_lock:
                     self._has_synced_balance = True
-                self._ui_log(f"[Số dư] Nút {sender} vừa giao dịch, đang cập nhật số dư")
-                self.refresh_balance_async()
+                with self._pending_lock:
+                    is_granted = self._lock_state == "GRANTED"
+                if is_granted:
+                    self._ui_log(f"[Số dư] Nút {sender} vừa giao dịch, đang cập nhật số dư")
+                    self.refresh_balance_async()
+                else:
+                    self._ui_log(f"[Số dư] Nút {sender} vừa giao dịch (vào miền găng để xem số dư)")
             return
 
         if message_type in ("JOIN", "JOIN_ACK"):
@@ -534,7 +654,10 @@ class NodeRuntime:
                 should_refresh = not self._has_synced_balance
                 self._has_synced_balance = True
             if should_refresh:
-                self.refresh_balance_async()
+                with self._pending_lock:
+                    is_granted = self._lock_state == "GRANTED"
+                if is_granted:
+                    self.refresh_balance_async()
             return
 
         if message_type in BULLY_MESSAGE_TYPES:
@@ -571,9 +694,12 @@ class NodeRuntime:
         if message_type == "QUEUED":
             self._mark_acknowledged()
             with self._pending_lock:
-                is_waiting = self._pending_type is not None and not self._transaction_running
+                is_waiting = self._lock_state in ("REQUESTING", "QUEUED")
+                if self._lock_state == "REQUESTING":
+                    self._lock_state = "QUEUED"
             if is_waiting:
-                self.app.post_event("transaction_status", "Đang xếp hàng chờ quyền giao dịch…")
+                self.app.post_event("lock_state", "QUEUED")
+                self.app.post_event("transaction_status", "Đang xếp hàng chờ vào miền găng…")
             self._ui_log(
                 f"[Khoá] Điều phối viên {message.get('from')} đã nhận đơn, đang xếp hàng chờ quyền"
             )
@@ -612,7 +738,7 @@ def main() -> None:
     app.post_event("log", f"Nút {node_id} khởi động tại {host}:{port}")
 
     bank = BankService()
-    bully = Bully(server, node_id, cluster_size=len(config.get("nodes", [])))
+    bully = Bully(server, node_id)
 
     runtime = NodeRuntime(
         root=root,

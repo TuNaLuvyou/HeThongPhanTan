@@ -4,7 +4,12 @@
 import psycopg2
 
 from core.bank.lock_manager import GRANTED, LOCK_LEASE_SECONDS, QUEUED, LockManagerMixin
-from core.bank.service import INITIAL_BALANCE, BankService, _database_url_from_env_file
+from core.bank.service import (
+    INITIAL_BALANCE,
+    BankService,
+    StaleFencingTokenError,
+    _database_url_from_env_file,
+)
 
 __all__ = [
     "BankService",
@@ -13,6 +18,7 @@ __all__ = [
     "LOCK_LEASE_SECONDS",
     "LockManagerMixin",
     "QUEUED",
+    "StaleFencingTokenError",
     "_database_url_from_env_file",
     "psycopg2",
 ]

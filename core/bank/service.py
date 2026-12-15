@@ -14,6 +14,10 @@ from core.network import log_event
 INITIAL_BALANCE = 10000000
 
 
+class StaleFencingTokenError(RuntimeError):
+    """Lỗi khi giao dịch sử dụng fencing token đã hết hạn hoặc lỗi thời."""
+
+
 def _database_url_from_env_file() -> Optional[str]:
     """Đọc DATABASE_URL từ .env ở gốc dự án, không phụ thuộc thư mục chạy."""
     env_path = Path(__file__).resolve().parent.parent.parent / ".env"
@@ -171,7 +175,7 @@ class BankService(LockManagerMixin):
             if fencing_token is not None:
                 cursor.execute(
                     "UPDATE fund SET balance = %s, fencing_token = %s, updated_at = now() "
-                    "WHERE id = 1 AND fencing_token < %s",
+                    "WHERE id = 1 AND fencing_token <= %s",
                     (new_balance, fencing_token, fencing_token),
                 )
                 if cursor.rowcount == 0:
@@ -181,7 +185,9 @@ class BankService(LockManagerMixin):
                         "STALE_FENCING_TOKEN",
                         f"Từ chối giao dịch do fencing token lỗi thời: {fencing_token}",
                     )
-                    return None
+                    raise StaleFencingTokenError(
+                        f"Fencing token lỗi thời: {fencing_token}"
+                    )
             else:
                 cursor.execute(
                     "UPDATE fund SET balance = %s, updated_at = now() WHERE id = 1",
