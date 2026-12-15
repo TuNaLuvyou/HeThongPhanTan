@@ -1,4 +1,4 @@
-﻿# Kiểm thử hệ thống quỹ chung
+# Kiểm thử hệ thống quỹ chung
 
 ## 1. Bộ test tự động
 
@@ -31,7 +31,7 @@ Bộ test tự động gồm **78 test** (chạy bằng `python -m unittest disc
 - Từng máy đã cài Python, Tkinter và `requirements.txt`, tạo `.env` riêng với `DATABASE_URL` trỏ cùng DB Supabase.
 - Đã chạy `db/schema.sql` để tạo dữ liệu cần thiết. Không chạy các lệnh xoá/reset dữ liệu nếu chưa chủ động muốn làm lại quỹ.
 
-Cấu hình hiện tại cho 6 nút (`0..5`): nút `0` (`10.130.28.199:3000`), nút `1` (`10.130.28.237:3001`), nút `2` (`10.130.28.127:3002`), nút `3` (`10.130.28.175:3003`), nút `4` (`10.130.28.64:3004`), nút `5` (`10.130.28.50:3005`). Cần bật tối thiểu **4/6 nút** để đạt Quorum (`cluster_size // 2 + 1 = 4`) khi bầu Coordinator.
+Cấu hình hiện tại cho 6 nút (`0..5`): nút `0` (`10.130.28.199:3000`), nút `1` (`10.130.28.237:3001`), nút `2` (`10.130.28.127:3002`), nút `3` (`10.130.28.175:3003`), nút `4` (`10.130.28.64:3004`), nút `5` (`10.130.28.50:3005`). Có thể bật số lượng nút tùy ý (từ 2 nút trở lên để thử kết nối).
 
 ## 3. Chạy thử
 

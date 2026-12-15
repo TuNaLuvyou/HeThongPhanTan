@@ -1,4 +1,4 @@
-﻿# Hệ thống Quỹ chung Phân tán (Distributed Shared Fund)
+# Hệ thống Quỹ chung Phân tán (Distributed Shared Fund)
 
 Hệ thống Quỹ chung Phân tán áp dụng giải thuật Bully và cơ chế loại trừ tương hỗ tập trung viết bằng Python 3.
 
@@ -77,7 +77,7 @@ Khi dùng chung DB, cần chờ các node kết nối và thống nhất điều
 1. Các máy tham gia cùng mạng ZeroTier và được duyệt thiết bị.
 2. Trong `config.json`, điền **IP ZeroTier và port của các máy cần kết nối**, gồm máy đang chạy; dùng cùng danh sách địa chỉ trên các máy. Không điền Network ID hay Public IP. Cho phép Python nhận kết nối qua firewall.
 3. Cấu hình hiện tại trong `config.json` cho 6 nút (`0`..`5`): nút `0` (`10.130.28.199:3000`), nút `1` (`10.130.28.237:3001`), nút `2` (`10.130.28.127:3002`), nút `3` (`10.130.28.175:3003`), nút `4` (`10.130.28.64:3004`), nút `5` (`10.130.28.50:3005`).
-4. Mở tối thiểu **4/6 nút** để đạt **Quorum** (`cluster_size // 2 + 1 = 4`) thì hệ thống mới bầu Coordinator và cho phép giao dịch (chống Split-Brain).
+4. Có thể mở từ 1 đến 6 nút theo thứ tự bất kỳ; TCP tự kết nối trong nền và nút có ID lớn nhất đang online sẽ làm Coordinator.
 5. Khi các nút hoạt động và kết nối thông suốt, giao diện sẽ hiển thị cùng Coordinator (nút có ID cao nhất đang online).
 
 Node bật vòng canh Bully ngay (bầu chọn khi phát hiện peer hoặc sau 6 giây chờ) và tự kết nối TCP theo cấu hình trong nền, không chờ đủ máy. Node có ID lớn nhất trong nhóm đã kết nối làm điều phối viên; node mở sau được nhận biết mà không cần khởi động lại các node cũ.
@@ -110,7 +110,7 @@ Chế độ xem riêng giao diện chỉ ghi nhận thao tác mẫu (mặc đị
 
 ```text
 core/bank/        Khoá FIFO, Lock Lease, Fencing Token, lock_state và truy cập DB
-core/bully/       Giải thuật Bully, Quorum, Epoch và Heartbeat watchdog
+core/bully/       Giải thuật Bully, Epoch và Heartbeat watchdog
 core/network/     TCP Socket, thành viên mạng (JOIN/JOIN_ACK) và log_event
 ui/               Giao diện Tkinter
 db/schema.sql     Lược đồ (fund, transactions, lock_state) và dữ liệu khởi tạo
