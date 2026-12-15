@@ -55,6 +55,15 @@ class AppWindow:
             foreground=[("active", "#FFFFFF")],
         )
         style.configure(
+            "Danger.Fund.TButton", background="#B54738", foreground="#FFFFFF",
+            bordercolor="#B54738", focuscolor="#B54738",
+        )
+        style.map(
+            "Danger.Fund.TButton",
+            background=[("pressed", "#8A3227"), ("active", "#9E3B2E")],
+            foreground=[("active", "#FFFFFF")],
+        )
+        style.configure(
             "Fund.TEntry", padding=(12, 10), fieldbackground="#FFFFFF", foreground="#172B3A",
             bordercolor="#DCE2E8", lightcolor="#DCE2E8", darkcolor="#DCE2E8",
         )
@@ -198,7 +207,7 @@ class AppWindow:
         )
         self.transaction_status_label.pack(side=tk.LEFT, anchor="w")
         self.release_lock_button = ttk.Button(
-            bottom_row, text="Rời miền găng", style="Fund.TButton",
+            bottom_row, text="Rời miền găng", style="Danger.Fund.TButton",
             command=self._handle_release_lock,
         )
 
