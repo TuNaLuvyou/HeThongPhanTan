@@ -5,12 +5,12 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
-from core.bank_service import BankService, GRANTED, QUEUED
+from core.bank import BankService, GRANTED, QUEUED
 
 
 class ConcurrentAccessTest(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch("core.bank_service.log_event")
+        patcher = mock.patch("core.bank.lock_manager.log_event")
         patcher.start()
         self.addCleanup(patcher.stop)
         self.bank = BankService(database_url="test-only")

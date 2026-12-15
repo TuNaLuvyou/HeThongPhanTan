@@ -1,16 +1,5 @@
 # ui/app_window.py - Thành viên 5 (Windows 1)
-"""Giao diện Tkinter của một node.
-
-Cửa sổ gồm hai cột:
-- Bên trái: nhật ký bầu chọn, xin/cấp/trả quyền và giao dịch, cuộn dọc.
-- Bên phải: vai trò, coordinator, số dư, nạp/rút và đếm ngược giao dịch.
-
-Lưu ý về thread: Tkinter chỉ được cập nhật từ luồng chính. Các luồng mạng
-hoặc luồng nền không gọi trực tiếp widget, mà đẩy sự kiện vào `_event_queue`
-bằng post_event(); luồng chính lấy ra và vẽ bằng after() (RULES mục 5).
-
-Tài liệu tham chiếu: docs/BUSINESS.md (mục 4), docs/RULES.md (mục 5).
-"""
+"""Giao diện Tkinter của một node (thread-safe qua hàng đợi sự kiện)."""
 
 import queue
 import tkinter as tk
@@ -32,8 +21,6 @@ class AppWindow:
         self.root.configure(background="#F5F6F8")
         self._font = tkfont.nametofont("TkDefaultFont").actual("family")
         self._log_count = 0
-
-        # Hàng đợi sự kiện từ các luồng khác gửi về luồng giao diện.
         self._event_queue: queue.Queue = queue.Queue()
 
         # Callback do main.py gắn vào sau khi khởi tạo.
@@ -43,23 +30,17 @@ class AppWindow:
         self._build_ui()
         self._poll_queue()
 
-    # ------------------------------------------------------------------
-    # Dựng giao diện
-    # ------------------------------------------------------------------
+    # --- Dựng giao diện (UI Layout) ---
 
-    def _build_ui(self) -> None:
-        """Tạo toàn bộ widget của cửa sổ."""
+    def _configure_styles(self) -> None:
         style = ttk.Style(self.root)
-        # Clam cho phép nút và ô nhập có cùng màu trên Windows và macOS.
         style.theme_use("clam")
         style.configure(
             "Fund.TButton", font=(self._font, 11), padding=(20, 11),
             background="#FFFFFF", foreground="#263449", borderwidth=1,
             bordercolor="#DCE2E8", focuscolor="#FFFFFF", relief="flat",
         )
-        style.map(
-            "Fund.TButton", background=[("active", "#EFF3F6"), ("pressed", "#E4EAF0")],
-        )
+        style.map("Fund.TButton", background=[("active", "#EFF3F6"), ("pressed", "#E4EAF0")])
         style.configure(
             "Deposit.Fund.TButton", background="#176B54", foreground="#FFFFFF",
             bordercolor="#176B54", focuscolor="#176B54",
@@ -70,8 +51,7 @@ class AppWindow:
             foreground=[("active", "#FFFFFF")],
         )
         style.configure(
-            "Fund.TEntry", padding=(12, 10),
-            fieldbackground="#FFFFFF", foreground="#172B3A",
+            "Fund.TEntry", padding=(12, 10), fieldbackground="#FFFFFF", foreground="#172B3A",
             bordercolor="#DCE2E8", lightcolor="#DCE2E8", darkcolor="#DCE2E8",
         )
         style.map("Fund.TEntry", bordercolor=[("focus", "#176B54")])
@@ -79,6 +59,10 @@ class AppWindow:
             "Fund.Vertical.TScrollbar", background="#DCE2E8", troughcolor="#FFFFFF",
             borderwidth=0, arrowsize=12,
         )
+
+    def _build_ui(self) -> None:
+        """Tạo toàn bộ widget của cửa sổ."""
+        self._configure_styles()
 
         layout = tk.Frame(self.root, background="#F5F6F8", padx=28, pady=24)
         layout.pack(fill=tk.BOTH, expand=True)
@@ -205,21 +189,10 @@ class AppWindow:
         self.log_text.tag_configure("success", foreground="#176B54")
         self.log_text.tag_configure("error", foreground="#B54738")
 
-    # ------------------------------------------------------------------
-    # Nhận sự kiện từ luồng khác (thread-safe)
-    # ------------------------------------------------------------------
+    # --- Hàng đợi sự kiện (Thread-safe Event Queue) ---
 
     def post_event(self, kind: str, payload=None) -> None:
-        """Đẩy một sự kiện vào hàng đợi để luồng chính xử lý sau.
-
-        Các loại sự kiện đang dùng:
-            "log"         - thêm một dòng vào Nhật ký hoạt động.
-            "role"        - cập nhật vai trò (Node/Coordinator).
-            "coordinator" - cập nhật ID coordinator.
-            "balance"     - cập nhật số dư.
-            "transaction_status" - trạng thái chờ/đếm ngược/kết quả giao dịch.
-            "transaction_busy"   - khoá/mở hai nút giao dịch trên node này.
-        """
+        """Đẩy sự kiện vào hàng đợi để luồng chính vẽ lại giao diện."""
         self._event_queue.put((kind, payload))
 
     def _poll_queue(self) -> None:
@@ -266,32 +239,33 @@ class AppWindow:
         self._log_count += 1
         self.log_count_var.set(f"{self._log_count} sự kiện")
 
-    # ------------------------------------------------------------------
-    # Thao tác của người dùng
-    # ------------------------------------------------------------------
+    # --- Thao tác giao dịch (User Actions) ---
+
+    @staticmethod
+    def _cursor_after_digits(formatted: str, digit_count: int) -> int:
+        seen = 0
+        cursor = 0
+        for idx, ch in enumerate(formatted):
+            if seen >= digit_count:
+                break
+            if ch.isdigit():
+                seen += 1
+            cursor = idx + 1
+        return cursor
 
     def _format_amount_entry(self, _event=None) -> None:
         """Tự động định dạng dấu chấm phân cách hàng nghìn khi nhập số tiền."""
         text = self.amount_entry.get()
         cursor = self.amount_entry.index(tk.INSERT)
-        digits_before_cursor = sum(1 for ch in text[:cursor] if ch.isdigit())
+        digits_before = sum(1 for ch in text[:cursor] if ch.isdigit())
 
         digits = "".join(ch for ch in text if ch.isdigit())
         formatted = f"{int(digits):,}".replace(",", ".") if digits else ""
-
         if formatted != text:
             self.amount_entry.delete(0, tk.END)
             self.amount_entry.insert(0, formatted)
 
-        new_cursor = 0
-        seen_digits = 0
-        for idx, ch in enumerate(formatted):
-            if seen_digits >= digits_before_cursor:
-                break
-            if ch.isdigit():
-                seen_digits += 1
-            new_cursor = idx + 1
-        self.amount_entry.icursor(new_cursor)
+        self.amount_entry.icursor(self._cursor_after_digits(formatted, digits_before))
 
     def _get_amount(self) -> Optional[int]:
         """Đọc số tiền từ ô nhập. Trả về None nếu không hợp lệ."""
@@ -319,13 +293,13 @@ class AppWindow:
         callback(amount)
 
     def _handle_deposit(self) -> None:
-        """Xử lý khi bấm nút Nạp tiền."""
         self._submit_transaction("nạp", self.on_deposit)
 
     def _handle_withdraw(self) -> None:
-        """Xử lý khi bấm nút Rút tiền."""
         self._submit_transaction("rút", self.on_withdraw)
 
+
+# --- Chạy độc lập (Standalone) ---
 
 def run_standalone(node_id: int = 0) -> None:
     """Chạy riêng giao diện để kiểm thử mà không cần mạng hay DB."""
