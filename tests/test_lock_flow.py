@@ -26,15 +26,11 @@ class FakeBank(BankService):
     def _connect(self):
         raise AssertionError("Test khong duoc phep cham DB")
 
-    def deposit(self, node_id, amount, before_write=None, fencing_token=None):
-        if before_write:
-            before_write()
+    def deposit(self, node_id, amount, fencing_token=None):
         self._record("DEPOSIT", node_id, amount)
         return not self.fail
 
-    def withdraw(self, node_id, amount, before_write=None, fencing_token=None):
-        if before_write:
-            before_write()
+    def withdraw(self, node_id, amount, fencing_token=None):
         self._record("WITHDRAW", node_id, amount)
         return not self.fail
 
@@ -143,7 +139,7 @@ class Cluster:
             runtime._stop_event.set()
             runtime.bully.stop()
 
-    def add_runtime(self, node_id, coordinator, *, config=CONFIG, bank=None, transaction_delay=0):
+    def add_runtime(self, node_id, coordinator, *, config=CONFIG, bank=None):
         """Tao NodeRuntime gan FakeServer/FakeAppWindow/FakeBank/FakeBully khong bat luong nen."""
         server = FakeServer(node_id, self)
         app = FakeAppWindow(FakeRoot(), node_id)
@@ -151,7 +147,6 @@ class Cluster:
         bully = FakeBully(node_id, coordinator=coordinator)
         runtime = app_main.NodeRuntime(
             FakeRoot(), node_id, config, server, app, bank, bully,
-            transaction_delay=transaction_delay,
         )
         server.set_message_handler(runtime.on_message)
         self.runtimes.append(runtime)
@@ -179,7 +174,6 @@ class Cluster:
             Bully=lambda srv, nid, cluster_size=None: bully,
             BankService=lambda: bank,
             log_event=lambda *args, **kwargs: None,
-            TRANSACTION_DELAY=0,
         ):
             with mock.patch.object(app_main.sys, "argv", ["main.py", "--id", str(node_id)]):
                 app_main.main()

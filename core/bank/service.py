@@ -146,10 +146,9 @@ class BankService(LockManagerMixin):
         node_id: int,
         tx_type: str,
         amount: int,
-        before_write: Optional[Callable[[], None]] = None,
         fencing_token: Optional[int] = None,
     ) -> Optional[int]:
-        """Đọc số dư, kiểm tra điều kiện, chạy before_write rồi ghi giao dịch."""
+        """Đọc số dư, kiểm tra điều kiện rồi ghi giao dịch."""
         default_balance = INITIAL_BALANCE if tx_type == "DEPOSIT" else 0
         conn = self._connect()
         with conn.cursor() as cursor:
@@ -165,12 +164,6 @@ class BankService(LockManagerMixin):
                 return None
 
             new_balance = balance + amount if tx_type == "DEPOSIT" else balance - amount
-            if before_write is not None:
-                try:
-                    before_write()
-                except Exception:
-                    conn.rollback()
-                    raise
 
             if fencing_token is not None:
                 cursor.execute(
@@ -206,7 +199,6 @@ class BankService(LockManagerMixin):
         node_id: int,
         tx_type: str,
         amount: int,
-        before_write: Optional[Callable[[], None]],
         fencing_token: Optional[int],
     ) -> bool:
         if not self._is_valid_amount(amount):
@@ -214,7 +206,7 @@ class BankService(LockManagerMixin):
             return False
 
         new_balance = self._apply_transaction(
-            node_id, tx_type, amount, before_write, fencing_token=fencing_token
+            node_id, tx_type, amount, fencing_token=fencing_token
         )
         if new_balance is None:
             return False
@@ -226,21 +218,19 @@ class BankService(LockManagerMixin):
         self,
         node_id: int,
         amount: int,
-        before_write: Optional[Callable[[], None]] = None,
         fencing_token: Optional[int] = None,
     ) -> bool:
         """Nạp tiền vào quỹ: balance += amount, ghi một dòng DEPOSIT."""
-        return self._execute_balance_change(node_id, "DEPOSIT", amount, before_write, fencing_token)
+        return self._execute_balance_change(node_id, "DEPOSIT", amount, fencing_token)
 
     def withdraw(
         self,
         node_id: int,
         amount: int,
-        before_write: Optional[Callable[[], None]] = None,
         fencing_token: Optional[int] = None,
     ) -> bool:
         """Rút tiền khỏi quỹ nếu đủ số dư, ghi một dòng WITHDRAW."""
-        return self._execute_balance_change(node_id, "WITHDRAW", amount, before_write, fencing_token)
+        return self._execute_balance_change(node_id, "WITHDRAW", amount, fencing_token)
 
     # ------------------------------------------------------------------
     # Hàm phụ

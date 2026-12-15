@@ -43,12 +43,12 @@ class TransactionDelayTest(unittest.TestCase):
         self.cluster = Cluster()
         self.addCleanup(self.cluster.stop)
 
-        self.coordinator = self.cluster.add_runtime(5, coordinator=5, config={}, transaction_delay=None)
+        self.coordinator = self.cluster.add_runtime(5, coordinator=5, config={})
         bank = BankService(database_url="test-only", lease_seconds=15.0)
         bank._conn = self.conn
         bank._schema_ensured = True
         self.node = self.cluster.add_runtime(
-            3, coordinator=5, config={}, bank=bank, transaction_delay=None,
+            3, coordinator=5, config={}, bank=bank,
         )
 
     def _enter_critical_section(self, node_runtime=None):
@@ -126,7 +126,7 @@ class TransactionDelayTest(unittest.TestCase):
             self.assertEqual("GRANTED", self.node._lock_state)
 
     def test_local_idle_timeout_revokes_lock_hides_balance_and_grants_next_fifo(self):
-        node4 = self.cluster.add_runtime(4, coordinator=5, config={}, transaction_delay=None)
+        node4 = self.cluster.add_runtime(4, coordinator=5, config={})
         with mock.patch.object(app_main, "time", SimpleNamespace(monotonic=lambda: self.clock)):
             self._enter_critical_section()
             node4.request_lock_access()
@@ -151,7 +151,7 @@ class TransactionDelayTest(unittest.TestCase):
 
     def test_coordinator_expire_stale_lock_revokes_silent_holder_and_grants_next_fifo(self):
         self.coordinator.bank.lease_seconds = 0.05
-        node4 = self.cluster.add_runtime(4, coordinator=5, config={}, transaction_delay=None)
+        node4 = self.cluster.add_runtime(4, coordinator=5, config={})
 
         self._enter_critical_section()
         node4.request_lock_access()
@@ -208,7 +208,7 @@ class TransactionDelayTest(unittest.TestCase):
         broadcast_spy.assert_not_called()
 
     def test_explicit_release_lock_hides_balance_and_advances_fifo_queue(self):
-        node4 = self.cluster.add_runtime(4, coordinator=5, config={}, transaction_delay=None)
+        node4 = self.cluster.add_runtime(4, coordinator=5, config={})
         self._enter_critical_section()
         node4.request_lock_access()
         self.assertEqual([4], self.coordinator.bank._lock_queue)
@@ -226,7 +226,7 @@ class TransactionDelayTest(unittest.TestCase):
         self.assertEqual("GRANTED", node4._lock_state)
 
     def test_balance_visibility_hidden_outside_and_shown_inside_critical_section(self):
-        node4 = self.cluster.add_runtime(4, coordinator=5, config={}, transaction_delay=None)
+        node4 = self.cluster.add_runtime(4, coordinator=5, config={})
 
         # Ngoài miền găng (IDLE / REQUESTING / QUEUED): không đọc DB và luôn ẩn số dư.
         for state in ("IDLE", "REQUESTING", "QUEUED"):

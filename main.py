@@ -41,7 +41,6 @@ BULLY_MESSAGE_TYPES = (
 
 REQUEST_REPLY_TIMEOUT = 10.0
 STATUS_UPDATE_INTERVAL = 1.0
-TRANSACTION_DELAY = 0.0
 NETWORK_RETRY_INTERVAL = 5.0
 
 
@@ -57,7 +56,6 @@ class NodeRuntime:
         app: AppWindow,
         bank: BankService,
         bully: Bully,
-        transaction_delay=None,
     ):
         self.root = root
         self.node_id = node_id
@@ -66,10 +64,6 @@ class NodeRuntime:
         self.app = app
         self.bank = bank
         self.bully = bully
-        self.transaction_delay = max(
-            0.0,
-            float(TRANSACTION_DELAY if transaction_delay is None else transaction_delay),
-        )
 
         self._pending_lock = threading.Lock()
         self._balance_refresh_lock = threading.Lock()
