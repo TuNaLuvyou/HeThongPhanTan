@@ -361,6 +361,11 @@ class LockFlowTest(unittest.TestCase):
 
     def test_pending_request_resends_on_coordinator_change(self):
         """Khi đổi coordinator lúc đang REQUESTING hoặc QUEUED, node gửi lại REQUEST tới coordinator mới."""
+        # Test này kiểm tra đổi coordinator, không kiểm tra timeout của REQUEST.
+        # Tránh để timeout 0.1s ở setUp kích hoạt bầu chọn giữa hai bước xác nhận.
+        timeout_patcher = mock.patch.object(app_main, "REQUEST_REPLY_TIMEOUT", 5.0)
+        timeout_patcher.start()
+        self.addCleanup(timeout_patcher.stop)
         for initial_silent in (False, True):
             with self.subTest(initial_state="REQUESTING" if initial_silent else "QUEUED"):
                 cluster = self.make_cluster()
@@ -388,7 +393,8 @@ class LockFlowTest(unittest.TestCase):
                         timeout=8.0,
                     )
                 )
-                self.assertTrue(wait_until(lambda: coordinator6.bank._lock_queue == [3]))
+                self.assertTrue(wait_until(lambda: coordinator6.bank._lock_queue == [3]
+                                          and node3.runtime._lock_state == "QUEUED"))
                 self.assertEqual("QUEUED", node3.runtime._lock_state)
                 self.assertEqual([], node3.bank.tx)
 

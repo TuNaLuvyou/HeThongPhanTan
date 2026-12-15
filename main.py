@@ -575,7 +575,7 @@ class NodeRuntime:
                 self.app.post_event("balance_hidden")
 
     def _broadcast_balance_changed(self) -> None:
-        """Báo các nút đọc lại DB sau commit; ghi nhận peer offline để phát lại."""
+        """Báo số dư đổi sau commit; chỉ peer đang giữ khóa mới đọc lại DB."""
         with self._balance_sync_lock:
             self._balance_version += 1
             version = self._balance_version
