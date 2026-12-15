@@ -1,5 +1,5 @@
 # core/bully/heartbeat.py
-"""Heartbeat, liveness tracking, and quorum-loss watchdog for Bully."""
+"""Heartbeat, liveness tracking, and liveness watchdog for Bully."""
 
 import time
 from typing import Optional
@@ -12,18 +12,16 @@ HEARTBEAT_ACK = "HEARTBEAT_ACK"
 HEARTBEAT_INTERVAL = 2.0
 HEARTBEAT_TIMEOUT = 3.0
 COORDINATOR_SILENCE_TIMEOUT = 6.0
-QUORUM_LOSS_CHECKS = 2
 
 
 class HeartbeatMixin:
-    """Mixin cung cấp vòng canh heartbeat và phát hiện mất quorum/coordinator."""
+    """Mixin cung cấp vòng canh heartbeat và phát hiện coordinator lỗi."""
 
     def _main_loop(self) -> None:
         """Vòng lặp nền: gửi HEARTBEAT nếu là coordinator, hoặc canh coordinator."""
         while self._running:
             if self.state == "COORDINATOR":
                 self._send_heartbeats()
-                self._check_coordinator_quorum()
             elif self.state != "ELECTING":
                 self._watch_coordinator()
             time.sleep(HEARTBEAT_INTERVAL)
@@ -35,32 +33,7 @@ class HeartbeatMixin:
             if not self.server.send(peer_id, payload):
                 self._last_heartbeat_ack.pop(peer_id, None)
 
-        self._heartbeat_rounds += 1
         self._log_liveness()
-
-    def _check_coordinator_quorum(self) -> None:
-        """Hạ vai trò nếu coordinator mất quorum qua nhiều vòng liên tiếp."""
-        if self.cluster_size is None or self.cluster_size <= 0 or self.has_quorum():
-            self._quorum_miss_count = 0
-            return
-
-        self._quorum_miss_count += 1
-        if self._quorum_miss_count < QUORUM_LOSS_CHECKS:
-            return
-
-        with self._election_lock:
-            if self._stopped or self.state != "COORDINATOR":
-                return
-            self.state = "IDLE"
-            self.coordinator_id = None
-            self._last_coordinator_seen = time.monotonic()
-            self._quorum_miss_count = 0
-
-        log_event(
-            self.node_id,
-            "QUORUM_LOST",
-            f"Mất quorum ({self._alive_count()}/{self.quorum_size()}), tự động rời vai trò điều phối viên",
-        )
 
     def _log_liveness(self) -> None:
         """Ghi log danh sách peer còn phản hồi heartbeat (chỉ ghi khi thay đổi)."""

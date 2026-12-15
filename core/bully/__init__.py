@@ -1,5 +1,5 @@
 # core/bully/__init__.py
-"""Package giải thuật Bully (bầu chọn coordinator, heartbeat, quorum & epoch)."""
+"""Package giải thuật Bully (bầu chọn coordinator, heartbeat & epoch)."""
 
 from core.bully.election import (
     ANSWER,
@@ -15,7 +15,6 @@ from core.bully.heartbeat import (
     HEARTBEAT_ACK,
     HEARTBEAT_INTERVAL,
     HEARTBEAT_TIMEOUT,
-    QUORUM_LOSS_CHECKS,
 )
 
 __all__ = [
@@ -30,5 +29,4 @@ __all__ = [
     "HEARTBEAT_INTERVAL",
     "HEARTBEAT_TIMEOUT",
     "COORDINATOR_SILENCE_TIMEOUT",
-    "QUORUM_LOSS_CHECKS",
 ]

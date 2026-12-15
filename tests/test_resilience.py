@@ -10,7 +10,7 @@ import core.bank.lock_manager as lock_manager_module
 import core.bank.service as bank_module
 import core.bully.election as bully_election_module
 import core.bully.heartbeat as bully_heartbeat_module
-from core.bank import GRANTED, QUEUED, BankService
+from core.bank import GRANTED, QUEUED, BankService, StaleFencingTokenError
 from core.bully import Bully
 
 
@@ -118,7 +118,8 @@ class LockLeaseAndFencingTest(unittest.TestCase):
         bank._conn = stale_conn
         bank._schema_ensured = True
 
-        self.assertFalse(bank.deposit(3, 500, fencing_token=1))
+        with self.assertRaises(StaleFencingTokenError):
+            bank.deposit(3, 500, fencing_token=1)
         self.assertEqual(1, stale_conn.rollbacks)
         self.assertEqual(0, stale_conn.commits)
         self.assertTrue(any(ev == "STALE_FENCING_TOKEN" for _, ev, _ in self.logs))
@@ -127,8 +128,22 @@ class LockLeaseAndFencingTest(unittest.TestCase):
         fresh_conn = _DummyConn(fresh_cursor)
         bank._conn = fresh_conn
         self.assertTrue(bank.withdraw(3, 200, fencing_token=2))
-        self.assertEqual(1, fresh_conn.commits)
+        self.assertTrue(bank.deposit(3, 300, fencing_token=2))
+        self.assertEqual(2, fresh_conn.commits)
         self.assertEqual(0, fresh_conn.rollbacks)
+        update_sqls = [sql for sql, _ in fresh_cursor.executed if "UPDATE fund SET balance" in sql]
+        self.assertEqual(2, len(update_sqls))
+        self.assertTrue(all("fencing_token <= %s" in sql for sql in update_sqls))
+
+    def test_request_lock_does_not_duplicate_node_in_queue(self):
+        bank = BankService(database_url="", lease_seconds=15.0)
+        self.assertEqual(GRANTED, bank.request_lock(1))
+        self.assertEqual(QUEUED, bank.request_lock(2))
+        self.assertEqual(QUEUED, bank.request_lock(2))
+        self.assertEqual(QUEUED, bank.request_lock(2))
+        self.assertEqual([2], bank._lock_queue)
+        self.assertEqual(GRANTED, bank.request_lock(1))
+        self.assertEqual([2], bank._lock_queue)
 
     def test_connect_reconnects_when_closed_nonzero(self):
         closed_conn = _DummyCursor()
@@ -186,12 +201,12 @@ class _QuorumFakeConn:
 
 
 class _QuorumMesh:
-    def __init__(self, node_ids, cluster_size):
+    def __init__(self, node_ids):
         self.nodes = {}
         self.partitions = None  # None = all connected; else list of sets
         self.sent_messages = []
         for nid in node_ids:
-            self.nodes[nid] = Bully(_QuorumServerShim(nid, self), nid, cluster_size=cluster_size)
+            self.nodes[nid] = Bully(_QuorumServerShim(nid, self), nid)
 
     def can_reach(self, src, dst):
         if self.partitions is None:
@@ -232,51 +247,8 @@ class BullyQuorumAndEpochTest(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def test_quorum_size_calculation(self):
-        b6 = Bully(_QuorumServerShim(1, _QuorumMesh((1,), 6)), 1, cluster_size=6)
-        b5 = Bully(_QuorumServerShim(1, _QuorumMesh((1,), 5)), 1, cluster_size=5)
-        b_none = Bully(_QuorumServerShim(1, _QuorumMesh((1,), None)), 1, cluster_size=None)
-        self.assertEqual(4, b6.quorum_size())
-        self.assertEqual(3, b5.quorum_size())
-        self.assertEqual(1, b_none.quorum_size())
-
-    def test_minority_partition_cannot_elect_coordinator(self):
-        mesh = _QuorumMesh((1, 2, 3, 4, 5, 6), cluster_size=6)
-        # Partition: {4, 5, 6} (3 nodes < quorum 4) vs {1, 2, 3} (3 nodes < quorum 4)
-        mesh.partitions = [{4, 5, 6}, {1, 2, 3}]
-
-        mesh.nodes[6]._start_election("TEST_MINORITY")
-        self.assertFalse(mesh.nodes[6].is_coordinator())
-        self.assertEqual("IDLE", mesh.nodes[6].state)
-        self.assertIsNone(mesh.nodes[6].coordinator_id)
-        self.assertTrue(any(ev == "QUORUM_NOT_MET" and nid == 6 for nid, ev, _ in self.logs))
-
-    def test_majority_partition_elects_coordinator_and_loses_quorum_on_split(self):
-        mesh = _QuorumMesh((1, 2, 3, 4, 5, 6), cluster_size=6)
-        # {3, 4, 5, 6} = 4 nodes >= quorum 4
-        mesh.partitions = [{3, 4, 5, 6}, {1, 2}]
-
-        mesh.nodes[6]._start_election("TEST_MAJORITY")
-        self.assertTrue(mesh.nodes[6].is_coordinator())
-        self.assertGreaterEqual(mesh.nodes[6].epoch, 1)
-
-        # Now isolate node 6 into minority {5, 6} (2 < 4)
-        mesh.partitions = [{5, 6}, {1, 2, 3, 4}]
-        mesh.nodes[6]._send_heartbeats()
-        mesh.nodes[6]._check_coordinator_quorum()
-        # First miss shouldn't step down yet (QUORUM_LOSS_CHECKS = 2)
-        self.assertTrue(mesh.nodes[6].is_coordinator())
-
-        time.sleep(0.16)  # Expire HEARTBEAT_TIMEOUT so peer 5 acks are stale
-        mesh.nodes[6]._last_heartbeat_ack.clear()
-        mesh.nodes[6]._check_coordinator_quorum()
-        self.assertFalse(mesh.nodes[6].is_coordinator())
-        self.assertEqual("IDLE", mesh.nodes[6].state)
-        self.assertIsNone(mesh.nodes[6].coordinator_id)
-        self.assertTrue(any(ev == "QUORUM_LOST" and nid == 6 for nid, ev, _ in self.logs))
-
     def test_epoch_increments_and_propagates_in_messages(self):
-        mesh = _QuorumMesh((1, 2, 3, 4), cluster_size=4)
+        mesh = _QuorumMesh((1, 2, 3, 4))
         mesh.nodes[4]._start_election("EPOCH_TEST")
         self.assertEqual(1, mesh.nodes[4].epoch)
         coord_msgs = [p for _, _, p in mesh.sent_messages if p.get("type") == "COORDINATOR"]
@@ -360,11 +332,19 @@ class RuntimePersistenceAndReplayTest(unittest.TestCase):
             )
         )
 
-        # Reconnecting node triggers refresh_balance_async on JOIN_ACK when not yet synced
+        # Reconnecting node outside critical section keeps balance hidden on JOIN_ACK
         refreshed = []
+        peer3._lock_state = "IDLE"
         peer3._has_synced_balance = False
         peer3.refresh_balance_async = lambda: refreshed.append(True)
         peer3.bully.on_peer_joined = lambda pid: None
+        peer3.on_message({"type": "JOIN_ACK", "from": 5, "peers": [3, 4, 5]}, 5, None)
+        self.assertEqual([], refreshed)
+        self.assertTrue(peer3._has_synced_balance)
+
+        # Reconnecting node inside critical section refreshes balance on JOIN_ACK when not yet synced
+        peer3._lock_state = "GRANTED"
+        peer3._has_synced_balance = False
         peer3.on_message({"type": "JOIN_ACK", "from": 5, "peers": [3, 4, 5]}, 5, None)
         self.assertEqual([True], refreshed)
         self.assertTrue(peer3._has_synced_balance)
@@ -373,10 +353,8 @@ class RuntimePersistenceAndReplayTest(unittest.TestCase):
         cluster = self._make_cluster()
         coord = cluster.add_runtime(5, coordinator=5)
         node4 = cluster.add_runtime(4, coordinator=5)
-        # Keep node 4 waiting so it doesn't auto-release the orphan grant
-        node4._pending_type = "DEPOSIT"
-        node4._pending_amount = 100
-        node4._transaction_running = True
+        # Keep node 4 waiting in QUEUED state so it accepts GRANT instead of auto-releasing
+        node4._lock_state = "QUEUED"
 
         coord.server.down_peers.add(3)
         coord.bank.request_lock(3)

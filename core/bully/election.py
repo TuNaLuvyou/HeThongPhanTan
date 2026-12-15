@@ -1,5 +1,5 @@
 # core/bully/election.py
-"""Giải thuật Bully (kèm Quorum & Election Epoch) để bầu coordinator."""
+"""Giải thuật Bully (kèm Election Epoch) để bầu coordinator."""
 
 import threading
 import time
@@ -34,27 +34,22 @@ _ELECTION_REASONS = {
 
 
 class Bully(HeartbeatMixin):
-    """Giải thuật Bully cho một node với bảo vệ Split-Brain (Quorum & Epoch)."""
+    """Giải thuật Bully cho một node (có Election Epoch)."""
 
     def __init__(
         self,
         server: NetworkServer,
         node_id: int,
-        cluster_size: Optional[int] = None,
     ):
         self.server = server
         self.node_id = node_id
-        self.cluster_size = cluster_size
 
         self.coordinator_id: Optional[int] = None
         self.state = "IDLE"  # IDLE | ELECTING | COORDINATOR
         self.epoch: int = 0
 
         self._election_answers: dict = {}
-        self._election_contacted: set = set()
         self._last_heartbeat_ack: dict = {}
-        self._heartbeat_rounds: int = 0
-        self._quorum_miss_count: int = 0
         self._liveness_logged = ""
 
         self._election_lock = threading.Lock()
@@ -110,38 +105,7 @@ class Bully(HeartbeatMixin):
         elif peer_id > self.coordinator_id:
             self.server.send(peer_id, {"type": ELECTION, "from": self.node_id, "epoch": self.epoch})
 
-    # --- Quorum & Epoch ---
-
-    def quorum_size(self) -> int:
-        """Số node tối thiểu (tính cả bản thân) để được phép làm coordinator."""
-        if self.cluster_size is None or self.cluster_size <= 0:
-            return 1
-        return self.cluster_size // 2 + 1
-
-    def has_quorum(self) -> bool:
-        """Trả về True nếu cụm đạt đủ quorum (hoặc không cấu hình cluster_size)."""
-        if self.cluster_size is None or self.cluster_size <= 0:
-            return True
-        return self._alive_count() >= self.quorum_size()
-
-    def _alive_count(self) -> int:
-        """Đếm số node còn sống/kết nối được (tính cả bản thân)."""
-        now = time.monotonic()
-        alive_peers = {
-            peer_id
-            for peer_id, last_ack in list(self._last_heartbeat_ack.items())
-            if peer_id != self.node_id and now - last_ack <= HEARTBEAT_TIMEOUT
-        }
-
-        if self.state != "COORDINATOR" or self._heartbeat_rounds == 0:
-            alive_peers.update(p for p in self._election_contacted if p != self.node_id)
-            if hasattr(self.server, "is_connected"):
-                alive_peers.update(
-                    p for p in self._peer_ids()
-                    if p != self.node_id and self.server.is_connected(p)
-                )
-
-        return 1 + len(alive_peers)
+    # --- Epoch ---
 
     def _adopt_epoch(self, epoch: Optional[int]) -> None:
         """Cập nhật epoch nếu nhận được epoch cao hơn từ mạng."""
@@ -163,7 +127,7 @@ class Bully(HeartbeatMixin):
         return _ELECTION_REASONS.get(reason, reason)
 
     def _start_election(self, reason: str = "") -> None:
-        """Chạy một cuộc bầu cử theo giải thuật Bully kèm kiểm tra quorum."""
+        """Chạy một cuộc bầu cử theo giải thuật Bully ."""
         if self._stopped:
             log_event(self.node_id, "IGNORE_AFTER_STOP", "Bỏ qua yêu cầu bầu chọn vì nút đã dừng")
             return
@@ -174,7 +138,6 @@ class Bully(HeartbeatMixin):
             self.state = "ELECTING"
             self.coordinator_id = None
             self._election_answers = {}
-            self._election_contacted = set()
             self.epoch += 1
             election_epoch = self.epoch
 
@@ -182,8 +145,6 @@ class Bully(HeartbeatMixin):
         log_event(self.node_id, "ELECTION_START", f"Nút {self.node_id}; lý do: {self._format_election_reason(reason)}")
 
         if not self._wait_for_higher_answers(election_epoch):
-            return
-        if not self._probe_quorum_peers(election_epoch):
             return
 
         with self._election_lock:
@@ -193,8 +154,6 @@ class Bully(HeartbeatMixin):
             self.state = "COORDINATOR"
             self._last_coordinator_seen = time.monotonic()
             self._last_heartbeat_ack = {}
-            self._heartbeat_rounds = 0
-            self._quorum_miss_count = 0
 
         log_event(self.node_id, "BECOME_COORDINATOR", f"Điều phối viên mới: nút {self.node_id}")
         self._broadcast_coordinator()
@@ -228,7 +187,6 @@ class Bully(HeartbeatMixin):
                     log_event(self.node_id, "ELECTION_SEND_FAIL", f"Nút nhận: {peer_id}")
                     continue
                 contacted_higher.add(peer_id)
-                self._election_contacted.add(peer_id)
                 last_contact_at = time.monotonic()
 
             if not (contacted_higher or higher_ids):
@@ -236,34 +194,6 @@ class Bully(HeartbeatMixin):
             if time.monotonic() >= last_contact_at + ELECTION_ANSWER_TIMEOUT:
                 return True
             time.sleep(0.05)
-
-    def _probe_quorum_peers(self, election_epoch: int) -> bool:
-        """Kiểm tra đủ quorum trước khi nhận vai trò coordinator."""
-        if self.cluster_size is None or self.cluster_size <= 0:
-            return True
-
-        for peer_id in self._peer_ids():
-            if peer_id in self._election_contacted:
-                continue
-            if hasattr(self.server, "is_connected") and self.server.is_connected(peer_id):
-                self._election_contacted.add(peer_id)
-            elif self.server.send(peer_id, {"type": ELECTION, "from": self.node_id, "epoch": election_epoch}):
-                self._election_contacted.add(peer_id)
-
-        if self.has_quorum():
-            return True
-
-        with self._election_lock:
-            if not self._stopped and self.state == "ELECTING":
-                self.state = "IDLE"
-                self.coordinator_id = None
-                self._last_coordinator_seen = time.monotonic()
-        log_event(
-            self.node_id,
-            "QUORUM_NOT_MET",
-            f"Không đủ quorum ({self._alive_count()}/{self.quorum_size()}) để làm điều phối viên",
-        )
-        return False
 
     def _broadcast_coordinator(self) -> None:
         """Thông báo cho toàn mạng biết mình là coordinator."""
@@ -337,7 +267,6 @@ class Bully(HeartbeatMixin):
         with self._election_lock:
             if self.state == "ELECTING":
                 self._election_answers[sender_id] = True
-                self._election_contacted.add(sender_id)
 
     def _on_coordinator_announce(
         self,

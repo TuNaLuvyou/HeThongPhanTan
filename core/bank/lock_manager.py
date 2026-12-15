@@ -126,8 +126,6 @@ class LockManagerMixin:
             )
             self._lock_expires_at = float(expires_at) if expires_at is not None else None
 
-    load_lock_state = sync_from_db
-
     # ------------------------------------------------------------------
     # Khoá loại trừ & Lock Lease
     # ------------------------------------------------------------------
@@ -155,7 +153,9 @@ class LockManagerMixin:
                 self._lock_expires_at = time.time() + self.lease_seconds
                 result = GRANTED
             else:
-                self._lock_queue.append(node_id)
+                # Tránh thêm trùng lặp khi node gửi lại REQUEST sau khi đổi coordinator.
+                if node_id not in self._lock_queue:
+                    self._lock_queue.append(node_id)
                 result = QUEUED
             self._persist_lock_state_locked()
             holder = self._lock_holder

@@ -2,6 +2,7 @@
 
 import socket
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -31,7 +32,11 @@ class BalanceSyncTest(unittest.TestCase):
         ):
             with self.subTest(kind=kind):
                 coordinator.bank._lock_holder = 3
+                sender._lock_state = "GRANTED"
+                sender._fencing_token = 1
+                sender._lease_deadline = time.monotonic() + 15.0
                 receiver = self.runtimes[4]
+                receiver._lock_state = "IDLE"
                 receiver.app.events.clear()
                 receiver.server.sent.clear()
                 sender.server.sent.clear()
@@ -39,16 +44,28 @@ class BalanceSyncTest(unittest.TestCase):
 
                 def send(peer_id, payload):
                     if payload["type"] == "BALANCE_CHANGED":
-                        self.assertIsNone(coordinator.bank._lock_holder)
+                        # Khóa vẫn được giữ sau giao dịch cho tới khi rời miền găng hoặc hết lease.
+                        self.assertEqual(3, coordinator.bank._lock_holder)
+                        self.assertEqual("GRANTED", sender._lock_state)
                     return original_send(peer_id, payload)
 
                 with mock.patch.object(sender.bank, method, return_value=True), \
-                        mock.patch.object(receiver.bank, "get_balance", return_value=new_balance), \
+                        mock.patch.object(sender.bank, "get_balance", return_value=new_balance), \
+                        mock.patch.object(receiver.bank, "get_balance", return_value=new_balance) as recv_get_balance, \
                         mock.patch.object(sender.server, "send", side_effect=send):
                     sender._do_transaction(kind, 100)
                     self.assertTrue(wait_until(
-                        lambda: ("balance", f"{new_balance:,}") in receiver.app.events
+                        lambda: ("balance", f"{new_balance:,}") in sender.app.events
                     ))
+                    self.assertTrue(wait_until(lambda: any(
+                        "vào miền găng để xem số dư" in str(value)
+                        for event_kind, value in receiver.app.events if event_kind == "log"
+                    )))
+
+                recv_get_balance.assert_not_called()
+                self.assertFalse(any(event_kind == "balance" for event_kind, _ in receiver.app.events))
+                self.assertEqual(3, coordinator.bank._lock_holder)
+                self.assertEqual("GRANTED", sender._lock_state)
 
                 targets = [peer for peer, payload in sender.server.sent
                            if payload["type"] == "BALANCE_CHANGED"]
@@ -57,25 +74,40 @@ class BalanceSyncTest(unittest.TestCase):
                     any(p.get("type") == "BALANCE_CHANGED" for _, p in receiver.server.sent)
                 )  # Không phát lại thông báo số dư.
 
+    def test_balance_changed_refreshes_receiver_only_inside_critical_section(self):
+        sender = self.runtimes[3]
+        receiver = self.runtimes[4]
+        receiver._lock_state = "GRANTED"
+        receiver.app.events.clear()
+        with mock.patch.object(receiver.bank, "get_balance", return_value=1500) as get_balance:
+            sender._broadcast_balance_changed()
+            self.assertTrue(wait_until(lambda: ("balance", "1,500") in receiver.app.events))
+        get_balance.assert_called_once()
+
     def test_rejected_or_failed_transaction_does_not_broadcast(self):
         sender = self.runtimes[3]
         for result in (False, RuntimeError("Lỗi DB giả lập")):
             with self.subTest(result=result):
                 sender.server.sent.clear()
+                sender._lock_state = "GRANTED"
+                sender._fencing_token = 1
+                sender._lease_deadline = time.monotonic() + 15.0
                 self.runtimes[5].bank._lock_holder = 3
                 kwargs = {"side_effect": result} if isinstance(result, Exception) else {"return_value": result}
                 with mock.patch.object(sender.bank, "withdraw", **kwargs):
                     sender._do_transaction("WITHDRAW", 999999)
                 self.assertFalse(any(payload["type"] == "BALANCE_CHANGED"
                                      for _, payload in sender.server.sent))
-                self.assertIsNone(self.runtimes[5].bank._lock_holder)
+                self.assertEqual(3, self.runtimes[5].bank._lock_holder)
+                self.assertEqual("GRANTED", sender._lock_state)
 
     def test_unreachable_peer_does_not_prevent_notification_to_remaining_nodes(self):
         sender = self.runtimes[3]
         sender.server.down_peers.add(4)
         sender._broadcast_balance_changed()
+        self.assertIn(4, sender._pending_balance_notifications)
         self.assertTrue(wait_until(lambda: any(
-            "đang cập nhật số dư" in str(value)
+            "vào miền găng để xem số dư" in str(value)
             for kind, value in self.runtimes[5].app.events if kind == "log"
         )))
 

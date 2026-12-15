@@ -41,9 +41,24 @@ class StartupTest(unittest.TestCase):
         runtime.start()
         self.assertTrue(elected.wait(1))
         self.assertTrue(entered.wait(1))
+        self.assertTrue(callable(runtime.app.on_request_lock))
+        self.assertTrue(callable(runtime.app.on_release_lock))
         self.assertTrue(callable(runtime.app.on_deposit))
+        self.assertTrue(callable(runtime.app.on_withdraw))
         runtime.bully.start.assert_called_once()
         release.set()
+
+    def test_start_binds_critical_section_callbacks_and_hides_balance(self):
+        runtime = self.make_runtime()
+        runtime.config = {"nodes": [{"id": 0}]}
+        runtime.start()
+        self.assertEqual(runtime.request_lock_access, runtime.app.on_request_lock)
+        self.assertEqual(runtime.release_lock_access, runtime.app.on_release_lock)
+        self.assertTrue(callable(runtime.app.on_deposit))
+        self.assertTrue(callable(runtime.app.on_withdraw))
+        runtime.app.post_event.assert_any_call("lock_state", "IDLE")
+        runtime.app.post_event.assert_any_call("balance_hidden")
+        runtime.app.post_event.assert_any_call("transaction_status", "Bạn chưa vào miền găng")
 
     def test_close_during_background_connection_stops_retry(self):
         runtime = self.make_runtime()
