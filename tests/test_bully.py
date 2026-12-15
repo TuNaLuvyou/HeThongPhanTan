@@ -6,7 +6,8 @@ import time
 import unittest
 from unittest import mock
 
-import core.bully as bully_module
+import core.bully.election as bully_election_module
+import core.bully.heartbeat as bully_heartbeat_module
 from core.bully import Bully
 
 
@@ -74,12 +75,15 @@ class BullyTest(unittest.TestCase):
         self.logs = []
         patches = [
             mock.patch.object(
-                bully_module, "log_event", lambda nid, event, detail="": self.logs.append((nid, event, detail))
+                bully_election_module, "log_event", lambda nid, event, detail="": self.logs.append((nid, event, detail))
             ),
-            mock.patch.object(bully_module, "ELECTION_ANSWER_TIMEOUT", 0.2),
-            mock.patch.object(bully_module, "ELECTION_RETRY_INTERVAL", 0.05),
-            mock.patch.object(bully_module, "HEARTBEAT_INTERVAL", 0.05),
-            mock.patch.object(bully_module, "COORDINATOR_SILENCE_TIMEOUT", 0.3),
+            mock.patch.object(
+                bully_heartbeat_module, "log_event", lambda nid, event, detail="": self.logs.append((nid, event, detail))
+            ),
+            mock.patch.object(bully_election_module, "ELECTION_ANSWER_TIMEOUT", 0.2),
+            mock.patch.object(bully_election_module, "ELECTION_RETRY_INTERVAL", 0.05),
+            mock.patch.object(bully_heartbeat_module, "HEARTBEAT_INTERVAL", 0.05),
+            mock.patch.object(bully_heartbeat_module, "COORDINATOR_SILENCE_TIMEOUT", 0.3),
         ]
         for p in patches:
             p.start()
@@ -209,7 +213,7 @@ class BullyTest(unittest.TestCase):
             coordinator._running = False
 
         coordinator._running = True
-        with mock.patch.object(bully_module.time, "sleep", side_effect=stop_after_one_tick):
+        with mock.patch.object(bully_heartbeat_module.time, "sleep", side_effect=stop_after_one_tick):
             coordinator._main_loop()
 
         self.assertTrue(coordinator.is_coordinator())

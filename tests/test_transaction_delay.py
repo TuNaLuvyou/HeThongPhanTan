@@ -7,13 +7,13 @@ from types import SimpleNamespace
 from unittest import mock
 
 import main as app_main
-from core.bank_service import BankService
+from core.bank import BankService
 from test_lock_flow import Cluster, wait_until
 
 
 class TransactionDelayTest(unittest.TestCase):
     def setUp(self):
-        for target in ("main.log_event", "core.bank_service.log_event"):
+        for target in ("main.log_event", "core.bank.lock_manager.log_event", "core.bank.service.log_event"):
             patcher = mock.patch(target)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -120,7 +120,7 @@ class TransactionDelayTest(unittest.TestCase):
 
 class RuntimeConcurrentRequestsTest(unittest.TestCase):
     def setUp(self):
-        for target in ("main.log_event", "core.bank_service.log_event"):
+        for target in ("main.log_event", "core.bank.lock_manager.log_event", "core.bank.service.log_event"):
             patcher = mock.patch(target)
             patcher.start()
             self.addCleanup(patcher.stop)

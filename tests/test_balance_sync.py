@@ -5,8 +5,8 @@ import threading
 import unittest
 from unittest import mock
 
-import core.bank_service as bank_module
-from core.bank_service import BankService
+import core.bank.service as bank_module
+from core.bank import BankService
 from core.network import ClientConnection, NetworkServer
 from test_lock_flow import Cluster, wait_until
 

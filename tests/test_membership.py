@@ -15,22 +15,24 @@ from test_lock_flow import FakeAppWindow, FakeBank, FakeRoot, wait_until
 class MembershipTest(unittest.TestCase):
     def setUp(self):
         for target, value in (
-            ("core.bully.ELECTION_ANSWER_TIMEOUT", 0.2),
-            ("core.bully.ELECTION_RETRY_INTERVAL", 0.05),
-            ("core.bully.HEARTBEAT_INTERVAL", 0.05),
-            ("core.bully.COORDINATOR_SILENCE_TIMEOUT", 0.3),
+            ("core.bully.election.ELECTION_ANSWER_TIMEOUT", 0.2),
+            ("core.bully.election.ELECTION_RETRY_INTERVAL", 0.05),
+            ("core.bully.heartbeat.HEARTBEAT_INTERVAL", 0.05),
+            ("core.bully.heartbeat.COORDINATOR_SILENCE_TIMEOUT", 0.3),
             ("main.NETWORK_RETRY_INTERVAL", 0.05),
         ):
             patcher = mock.patch(target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        for target in ("core.network.log_event", "core.bully.log_event",
-                       "core.bank_service.log_event", "main.log_event"):
+        for target in ("core.network.server.log_event", "core.network.logger.log_event",
+                       "core.bully.election.log_event", "core.bully.heartbeat.log_event",
+                       "core.bank.lock_manager.log_event", "core.bank.service.log_event",
+                       "main.log_event"):
             patcher = mock.patch(target)
             patcher.start()
             self.addCleanup(patcher.stop)
         # Runtime nhận cấu hình sẵn; Network và Bully không tự đọc lại file.
-        patcher = mock.patch("core.network.load_config", side_effect=AssertionError("Không quét config"))
+        patcher = mock.patch("core.network.server.load_config", side_effect=AssertionError("Không quét config"))
         patcher.start()
         self.addCleanup(patcher.stop)
 

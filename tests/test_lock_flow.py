@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 import main as app_main
-from core.bank_service import BankService
+from core.bank import BankService
 
 NODE_IDS = (3, 4, 5, 6)  # 6 dung cho kich ban bau lai coordinator trong test doi coordinator
 CONFIG = {"nodes": [{"id": i, "ip": "127.0.0.1", "port": 3000 + i} for i in NODE_IDS]}
@@ -26,13 +26,13 @@ class FakeBank(BankService):
     def _connect(self):
         raise AssertionError("Test khong duoc phep cham DB")
 
-    def deposit(self, node_id, amount, before_write=None):
+    def deposit(self, node_id, amount, before_write=None, fencing_token=None):
         if before_write:
             before_write()
         self._record("DEPOSIT", node_id, amount)
         return not self.fail
 
-    def withdraw(self, node_id, amount, before_write=None):
+    def withdraw(self, node_id, amount, before_write=None, fencing_token=None):
         if before_write:
             before_write()
         self._record("WITHDRAW", node_id, amount)
@@ -174,7 +174,7 @@ class Cluster:
             start_node=lambda nid, *args, **kwargs: server,
             tk=FakeTk(),
             AppWindow=make_app,
-            Bully=lambda srv, nid: bully,
+            Bully=lambda srv, nid, cluster_size=None: bully,
             BankService=lambda: bank,
             log_event=lambda *args, **kwargs: None,
             TRANSACTION_DELAY=0,
@@ -234,7 +234,12 @@ class LockFlowTest(unittest.TestCase):
 
         # Node khac phai xin duoc quyen sau do, khong bi nam trong hang doi vo tan.
         coordinator.dispatch({"type": "REQUEST", "from": 3}, 3)
-        self.assertIn((3, {"type": "GRANT", "from": 5}), coordinator.server.sent)
+        self.assertTrue(
+            any(
+                dst == 3 and msg.get("type") == "GRANT" and msg.get("from") == 5
+                for dst, msg in coordinator.server.sent
+            )
+        )
 
     def test_lock_moves_between_two_nodes(self):
         """Node 3 nap tien qua coordinator 5: REQUEST -> GRANT -> TX -> RELEASE -> khoa rong."""
@@ -284,7 +289,12 @@ class LockFlowTest(unittest.TestCase):
         self.assertIsNone(coordinator.bank._lock_holder)
 
         coordinator.dispatch({"type": "REQUEST", "from": 4}, 4)
-        self.assertIn((4, {"type": "GRANT", "from": 5}), coordinator.server.sent)
+        self.assertTrue(
+            any(
+                dst == 4 and msg.get("type") == "GRANT" and msg.get("from") == 5
+                for dst, msg in coordinator.server.sent
+            )
+        )
 
     def test_demoted_coordinator_clears_lock_state(self):
         """FLOWS muc 3: mat vai tro coordinator thi hang doi cu phai bi xoa sach."""
@@ -301,22 +311,25 @@ class LockFlowTest(unittest.TestCase):
         self.assertEqual([], coordinator.bank._lock_queue)
 
     def test_pending_request_cancelled_on_coordinator_change(self):
-        """Don xin quyen bi vo hieu khi doi coordinator thi phai huy de user bam lai duoc."""
+        """Khi doi coordinator luc dang cho, node gui lai REQUEST toi coordinator moi thay vi huy oan."""
         cluster = self.make_cluster()
         coordinator = cluster.add(5, coordinator=5)
+        coordinator6 = cluster.add(6, coordinator=6)
         node3 = cluster.add(3, coordinator=5)
         # Phai de vong cap nhat trang thai ghi lai coordinator hien tai truoc khi doi.
         self.assertTrue(wait_until(lambda: ("coordinator", "5") in node3.app.events))
         # Node 4 dang giu khoa (gia lap bang tay) nen don cua node 3 chi xep hang, khong chay.
         coordinator.bank._lock_holder = 4
+        coordinator6.bank._lock_holder = 4
 
         node3.app.on_deposit(100)
         self.assertTrue(wait_until(lambda: coordinator.bank._lock_queue == [3]))
 
         node3.bully.coordinator_id = 6  # mang vua bau lai coordinator khac
         self.assertTrue(
-            wait_until(lambda: any("Huỷ giao dịch đang chờ" in line for line in node3.app.logs()), timeout=8.0)
+            wait_until(lambda: any("gửi lại yêu cầu xin quyền" in line for line in node3.app.logs()), timeout=8.0)
         )
+        self.assertTrue(wait_until(lambda: coordinator6.bank._lock_queue == [3]))
         self.assertEqual([], node3.bank.tx)
 
     def test_pending_sent_to_new_coordinator_not_cancelled(self):
@@ -354,7 +367,12 @@ class LockFlowTest(unittest.TestCase):
         self.assertIn((5, {"type": "RELEASE", "from": 3}), node3.server.sent)
         # RELEASE that quay ve coordinator nen hang doi duoc tiep tuc phuc vu.
         self.assertEqual(4, coordinator.bank._lock_holder)
-        self.assertIn((4, {"type": "GRANT", "from": 5}), coordinator.server.sent)
+        self.assertTrue(
+            any(
+                dst == 4 and msg.get("type") == "GRANT" and msg.get("from") == 5
+                for dst, msg in coordinator.server.sent
+            )
+        )
 
     def test_unreachable_coordinator_triggers_election(self):
         """Gui REQUEST that bai (coordinator da tat) thi phai bau lai, khong choi im lang."""
