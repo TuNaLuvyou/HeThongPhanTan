@@ -16,7 +16,7 @@
 
 ## 3. Quỹ chung
 - Số dư lưu trong CSDL (Supabase Postgres).
-- Số dư ban đầu: 10,000,000, được khởi tạo bởi `db/schema.sql` (và hằng số `INITIAL_BALANCE` trong `core/bank_service.py` khi bảng `fund` chưa có dòng).
+- Số dư ban đầu: 10,000,000, được khởi tạo bởi `db/schema.sql` (và hằng số `INITIAL_BALANCE` trong `core/bank/service.py` khi bảng `fund` chưa có dòng).
 - Trong giao dịch nạp/rút, node phải được coordinator cấp quyền trước khi đọc, tính và ghi số dư. Đọc số dư chỉ để hiển thị trên giao diện không xin khoá và không thay đổi quỹ.
 
 ## 4. Chức năng cho người dùng
@@ -24,7 +24,7 @@
 - **Nạp tiền**: Gửi yêu cầu xin quyền và nạp tiền vào quỹ.
 - **Rút tiền**: Gửi yêu cầu xin quyền và rút tiền từ quỹ.
 - **Xem Nhật ký hoạt động**: Theo dõi kết nối thành viên, xin/được cấp/trả quyền và các giao dịch trên khung **Nhật ký hoạt động** của giao diện (`NodeRuntime._ui_log()`). Mỗi dòng nhật ký gắn tiền tố `[Nút <id>]` và được gửi (`ACTIVITY_LOG`) tới các peer đang kết nối để các node cùng quan sát hoạt động của nhau. Các sự kiện bầu chọn Bully (`ELECTION_START`, `BECOME_COORDINATOR`, `STEP_DOWN`, `COORDINATOR_FAIL`...) được `log_event()` ghi ra terminal và file `logs/node_<id>.log`, không hiện từng dòng trên UI.
-- **Đồng bộ số dư giữa các máy**: sau giao dịch thành công, node thông báo để các node khác đọc lại số dư từ DB. Node không nhận được thông báo có thể còn hiển thị số dư cũ; khi mở lại ứng dụng sẽ đọc số dư hiện tại.
+- **Đồng bộ số dư giữa các máy**: sau giao dịch thành công, node thông báo `BALANCE_CHANGED` (kèm `version`) để các node khác đọc lại số dư từ DB. Các node đang offline sẽ được ghi nhận để phát lại thông báo khi kết nối lại (`JOIN`/`HEARTBEAT_ACK`), đồng thời node vừa vào lại cũng chủ động đồng bộ số dư từ DB.
 - **Giao diện tối giản bằng tiếng Việt**: số dư được làm nổi bật, hiển thị vai trò và điều phối viên; nhật ký có thời gian và màu phân biệt thành công/lỗi.
 - **Quan sát giao dịch**: sau khi được cấp quyền và đọc số dư, nạp/rút hợp lệ có thời gian mô phỏng 5 giây với đếm ngược trên giao diện (riêng rút vượt số dư bị từ chối ngay sau khi đọc số dư, bỏ qua 5 giây đếm ngược rồi vẫn gửi `RELEASE` trả khoá). Node khác có thể xin quyền và thấy trạng thái xếp hàng; node đang giao dịch không nhận thêm thao tác nạp/rút tới khi hoàn tất.
 
@@ -35,13 +35,12 @@
 - **Thứ tự cấp quyền**: Các node chờ quyền được phục vụ theo thứ tự đến trước được cấp trước (FIFO).
 - **Cấp quyền tập trung**: node gửi `REQUEST`, coordinator trả `GRANT` nếu rảnh hoặc `QUEUED` nếu phải đợi; node thực hiện giao dịch rồi gửi `RELEASE`.
 
-## 6. Khi Coordinator lỗi
-- Hệ thống tự phát hiện và bầu coordinator mới bằng giải thuật Bully.
-- Trên giao diện, khung **Nhật ký hoạt động** hiển thị thông báo khi gửi `REQUEST` thất bại/quá hạn phản hồi hoặc khi đơn xin quyền đang chờ bị huỷ do đổi điều phối viên; còn khi node đang rảnh mà watchdog phát hiện `COORDINATOR_FAIL`, sự kiện được ghi ra terminal/file `logs/node_<id>.log` và giao diện tự động cập nhật thẻ Vai trò / Điều phối viên.
-- Khi đổi coordinator, đơn xin quyền đang chờ bị huỷ và người dùng cần bấm lại. Bầu lại coordinator chưa giải quyết đầy đủ giao dịch đang chạy hoặc node giữ quyền bị crash; xem [giới hạn kiểm thử](TESTING.md#5-giới-hạn-cần-ghi-nhận).
+## 6. Khi Coordinator hoặc Node giữ khoá lỗi
+- Hệ thống tự phát hiện và bầu coordinator mới bằng giải thuật Bully (kèm kiểm tra Quorum tối thiểu đa số `cluster_size // 2 + 1` nút để chống Split-Brain).
+- Coordinator mới khôi phục trạng thái khoá/hàng đợi từ bảng `lock_state` (`sync_from_db()`); follower đang chờ sẽ tự động gửi lại `REQUEST` tới Coordinator mới.
+- Nếu node đang giữ khoá bị crash trước khi `RELEASE`, Lock Lease (`15.0s`, gia hạn mỗi `5.0s` qua `RENEW_LOCK`) sẽ tự thu hồi khoá và cấp cho node kế tiếp; DB kiểm tra `fencing_token` để chặn ghi lỗi thời.
 
 ## 7. Ngoài phạm vi
 - Web app.
 - Đăng nhập/phân quyền người dùng.
-- Phân mảnh mạng (hai coordinator cùng lúc).
-- Mất gói tin giữa đường.
+- Mã hoá TLS / xác thực chữ ký gói tin ở tầng mạng.

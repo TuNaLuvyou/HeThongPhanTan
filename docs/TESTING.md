@@ -19,8 +19,9 @@ Trên macOS ngoài venv, thay `python` bằng `python3`.
 | `tests/test_membership.py` | 9 | TCP thật: tự kết nối theo cấu hình không cần join, node mở sau, ID cao/thấp gia nhập, phát hiện mesh, bầu lại, kết nối lại, log UI hai phía, `JOIN` trước khi gắn handler và coordinator cũ mở lại giữa cuộc bầu |
 | `tests/test_concurrent_access.py` | 3 | Nhiều luồng xin quyền đồng thời chỉ cấp một node, giữ FIFO khi trả quyền đồng thời có yêu cầu mới, bỏ qua trả quyền sai người |
 | `tests/test_transaction_delay.py` | 7 | Nạp/rút đếm ngược trước khi ghi, thay đổi/tắt delay, đóng khi đang chờ, rút vượt số dư, FIFO hoạt động trong lúc delay, GRANT lặp và hai thao tác đồng thời |
+| `tests/test_resilience.py` | 11 | Lock Lease (gia hạn & thu hồi quá hạn), Fencing Token (chặn ghi lỗi thời), khôi phục `lock_state` từ DB, Quorum chống Split-Brain, Epoch và phát lại `BALANCE_CHANGED` |
 
-Bộ test tự động gồm **64 test** (chạy bằng `python -m unittest discover -s tests`), không mở giao diện và không truy cập DB thật; test mạng dùng `socketpair()` và TCP localhost. Đếm ngược được kiểm tra bằng đồng hồ giả để không phải chờ 5 giây trong mỗi test; riêng kiểm thử giao diện Tkinter ẩn với DB giả lập đã xác nhận cả nạp/rút hiển thị đếm 3 → 2 → 1 → 0 và bật lại hai nút sau giao dịch. Chưa xác nhận Supabase và kết nối ứng dụng đầy đủ trên nhiều máy qua ZeroTier.
+Bộ test tự động gồm **75 test** (chạy bằng `python -m unittest discover -s tests`), không mở giao diện và không truy cập DB thật; test mạng dùng `socketpair()` và TCP localhost. Đếm ngược được kiểm tra bằng đồng hồ giả để không phải chờ 5 giây trong mỗi test; riêng kiểm thử giao diện Tkinter ẩn với DB giả lập đã xác nhận cả nạp/rút hiển thị đếm 5 → 4 → 3 → 2 → 1 → 0 và bật lại hai nút sau giao dịch. Chưa xác nhận Supabase và kết nối ứng dụng đầy đủ trên nhiều máy qua ZeroTier.
 
 ## 2. Điều kiện trước khi thử nhiều máy
 
@@ -30,7 +31,7 @@ Bộ test tự động gồm **64 test** (chạy bằng `python -m unittest disc
 - Từng máy đã cài Python, Tkinter và `requirements.txt`, tạo `.env` riêng với `DATABASE_URL` trỏ cùng DB Supabase.
 - Đã chạy `db/schema.sql` để tạo dữ liệu cần thiết. Không chạy các lệnh xoá/reset dữ liệu nếu chưa chủ động muốn làm lại quỹ.
 
-Ví dụ đang dùng: Windows node `0`, cổng `3000`; macOS node `2`, cổng `3002`. Các node khác hiện là localhost, chưa đại diện cho máy từ xa.
+Cấu hình hiện tại cho 6 nút (`0..5`): nút `0` (`10.130.28.199:3000`), nút `1` (`10.130.28.237:3001`), nút `2` (`10.130.28.127:3002`), nút `3` (`10.130.28.175:3003`), nút `4` (`10.130.28.64:3004`), nút `5` (`10.130.28.50:3005`). Cần bật tối thiểu **4/6 nút** để đạt Quorum (`cluster_size // 2 + 1 = 4`) khi bầu Coordinator.
 
 ## 3. Chạy thử
 
@@ -78,11 +79,9 @@ Gọi số dư trước khi thử là `B`. Dùng giá trị thực tế trong DB
 
 `logs/` và `__pycache__/` có thể xuất hiện lại sau khi chạy ứng dụng hoặc kiểm thử; đây là dữ liệu sinh ra, không cần có sẵn trong repo. Các script tạm trong `logs/` đã được dọn; dùng các lệnh ở trên để chạy và kiểm thử.
 
-## 5. Giới hạn cần ghi nhận
+## 5. Ghi nhận vận hành
 
-- Node giữ khoá crash trước khi trả quyền có thể làm hàng đợi chờ vô hạn; chưa có cơ chế thu hồi khoá.
-- Khi đổi điều phối viên, đơn đang chờ bị huỷ và cần bấm lại. Giao dịch đang thực thi trong lúc chuyển vai trò chưa có fencing/version bảo vệ.
-- Thông báo số dư thử gửi lại một lần nếu lần gửi đầu thất bại, không lưu để phát lại; chưa có đồng bộ bù cho mọi trường hợp mất kết nối. Thay đổi DB trực tiếp ngoài ứng dụng cũng không phát thông báo.
-- Worker TCP tự kết nối lại các peer cấu hình khi đường gửi mất. Hai coordinator tạm thời (node chạy riêng quá 6 giây trước khi nối mạng, node mở lại giữa cuộc bầu, công bố `COORDINATOR` gửi lúc chưa biết thành viên) được gom lại qua `ELECTION` gửi lại, bản tin `JOIN` và `HEARTBEAT`; chưa kiểm chứng bằng chia cắt mạng thật hoặc giao dịch đang chạy giữa lúc chuyển vai trò. Địa chỉ cấu hình sai làm các nhóm không nối được nhau thì vẫn tự bầu riêng.
-- Danh sách thành viên đã phát hiện (`NetworkServer._peers`) không bị xoá khi peer mất kết nối, nên node offline vẫn được tính là thành viên ID cao trong lúc bầu chọn (chờ hết `ELECTION_ANSWER_TIMEOUT` mới tự phong).
+- Thay đổi DB trực tiếp từ ngoài ứng dụng (SQL Editor) không phát sinh thông báo TCP `BALANCE_CHANGED`.
+- Với cấu hình 6 nút, hệ thống cần tối thiểu 4/6 nút kết nối để đạt Quorum bầu Coordinator (ngăn Split-Brain khi mạng phân mảnh).
+- Danh sách thành viên đã phát hiện (`NetworkServer._peers`) được giữ lại khi peer mất kết nối để hỗ trợ kết nối lại khi peer mở lại.
 - Ghi lại lỗi terminal, vai trò/điều phối viên trên từng cửa sổ và file `logs/node_<id>.log` để đối chiếu. Không chia sẻ `.env` hoặc mật khẩu trong báo cáo.

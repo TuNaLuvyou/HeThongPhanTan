@@ -27,21 +27,21 @@ Khi nhận gói tin đầu tiên có trường `from`, server lưu kết nối n
 
 ## 3. Node ID cao hơn tham gia mạng
 1. Node mới mở với `--id`, TCP tự kết nối các địa chỉ trong cấu hình ở nền. Khi bắt tay `JOIN`/`JOIN_ACK` phát hiện peer (hoặc sau 6 giây chưa có coordinator), Bully chạy bầu chọn: các node trao địa chỉ, so ID và thống nhất coordinator có ID lớn nhất trong nhóm. Trong cuộc bầu chọn, nếu không có thành viên ID cao hơn thì tự làm coordinator ngay; nếu có, gửi `ELECTION` và chờ tối đa 5 giây để nhận `ANSWER`.
-2. Coordinator cũ nhận `COORDINATOR` từ node có ID lớn hơn thì hạ vai trò xuống thành node bình thường (ghi log `STEP_DOWN`) và xoá trạng thái khoá: node giữ quyền + hàng đợi FIFO bị đặt về rỗng (`BankService.reset_lock()`, log `ACCESS_RESET`) vì hàng đợi cũ không còn ai trả lời. Coordinator mới bắt đầu với hàng đợi trống.
+2. Coordinator cũ nhận `COORDINATOR` từ node có ID lớn hơn thì hạ vai trò xuống thành node bình thường (ghi log `STEP_DOWN`) và gọi `reset_lock()`, trong khi Coordinator mới gọi `sync_from_db()` để khôi phục trạng thái khoá/hàng đợi từ bảng `lock_state` (không bị mất dữ liệu hàng đợi).
 3. Ngược lại, coordinator đang tại vị nhận `ELECTION` từ node ID thấp hơn thì KHÔNG hạ vai trò: trả `ANSWER` + `COORDINATOR` cho node kia theo lại (TECHS mục 6, FLOWS mục 2.4).
-4. Đơn xin quyền còn treo ở coordinator cũ: node đang chờ phát hiện đổi coordinator thì đơn bị huỷ và UI báo bấm lại; việc tự động gửi lại `REQUEST` cho coordinator mới CHƯA có — còn chờ chốt ở TECHS mục 9d.
+4. Đơn xin quyền còn treo ở coordinator cũ: node đang chờ phát hiện đổi coordinator sẽ tự động gửi lại `REQUEST` tới Coordinator mới (`_handle_pending_on_coordinator_change`).
 
 ## 4. Nạp/Rút
 1. Node gửi `REQUEST` cho coordinator.
 2. Coordinator cấp `GRANT` nếu khoá đang rảnh; nếu đang có node khác giữ thì đưa node vào hàng đợi FIFO và trả `QUEUED` ("đã nhận đơn, đang xếp hàng").
    - Coordinator dùng mutex nội bộ để kiểm tra/cập nhật người giữ quyền và FIFO; nhả mutex ngay sau đó, không giữ suốt giao dịch. Nhiều yêu cầu đến đồng thời chỉ có một node được cấp quyền ngay; thứ tự FIFO theo thứ tự vào hàng đợi, không theo ID.
 3. `GRANT` hoặc `QUEUED` đều được tính là coordinator đã phản hồi; node ngừng đồng hồ phát hiện coordinator lỗi (FLOWS mục 2b). Thiếu cả hai phản hồi quá `REQUEST_REPLY_TIMEOUT` (10 giây) thì node bầu lại.
-4. Node được cấp quyền tự đọc số dư từ DB, tính giá trị mới, đếm ngược 3 → 2 → 1 → 0 giây rồi mới ghi số dư và bảng `transactions`. Nhãn giao dịch hiển thị loại nạp/rút, số tiền và thời gian còn lại. Khi chỉ đang xếp hàng thì hiển thị chờ quyền, chưa đếm ngược. Hai nút nạp/rút của node đó bị vô hiệu hoá tới khi trả quyền hoặc huỷ đơn chờ; các node khác vẫn bấm xin quyền bình thường.
+4. Node được cấp quyền tự đọc số dư từ DB, tính giá trị mới, đếm ngược 5 → 4 → 3 → 2 → 1 → 0 giây rồi mới ghi số dư (kiểm tra `fencing_token` tại SQL) và bảng `transactions`. Trong lúc đếm ngược, node định kỳ gia hạn lease mỗi `5.0s` qua `RENEW_LOCK`. Nhãn giao dịch hiển thị loại nạp/rút, số tiền và thời gian còn lại. Khi chỉ đang xếp hàng thì hiển thị chờ quyền, chưa đếm ngược. Hai nút nạp/rút của node đó bị vô hiệu hoá tới khi trả quyền; các node khác vẫn bấm xin quyền bình thường.
 5. Node gửi `RELEASE` cho coordinator. Nếu bản thân node đang là coordinator thì tự giải phóng khoá trực tiếp (không gửi qua mạng cho chính mình).
-6. Coordinator nhận `RELEASE`, bỏ node giữ quyền và cấp `GRANT` cho node kế tiếp trong hàng đợi FIFO.
-7. Trường hợp node giữ quyền crash mà không gửi `RELEASE`: code hiện chưa thu hồi khoá — các node đã nhận `QUEUED` chờ vô hạn (CẦN CHỐT, xem TECHS mục 9c).
+6. Coordinator nhận `RELEASE`, bỏ node giữ quyền và cấp `GRANT` (kèm `fencing_token`) cho node kế tiếp trong hàng đợi FIFO (nếu gửi `GRANT` thất bại do node nhận đã tắt, Coordinator tự giải phóng và chuyển tiếp).
+7. Trường hợp node giữ quyền crash mà không gửi `RELEASE`: Coordinator kiểm tra `expire_stale_lock()` định kỳ; quá hạn `LOCK_LEASE_SECONDS = 15.0s` sẽ tự thu hồi khoá và cấp cho node kế tiếp.
 
-Sau giao dịch thành công và trả khoá, nút gửi `BALANCE_CHANGED` tới các nút khác. Nút nhận đọc lại số dư từ DB trong luồng nền, rồi cập nhật giao diện qua hàng đợi. Giao dịch thất bại không gửi thông báo; các nút nhận không gửi tiếp `BALANCE_CHANGED`. Ngoài ra, các dòng nhật ký qua `NodeRuntime._ui_log()` cũng được gắn `[Nút <id>]` và gửi qua gói tin `ACTIVITY_LOG` tới các peer đang kết nối (nút nhận chỉ hiển thị lên UI, không gửi tiếp).
+Sau giao dịch thành công và trả khoá, nút gửi `BALANCE_CHANGED` (kèm `version`) tới các nút khác; nếu peer offline, `peer_id` được lưu lại để phát lại khi kết nối lại (`JOIN`/`HEARTBEAT_ACK`). Nút nhận đọc lại số dư từ DB trong luồng nền, rồi cập nhật giao diện qua hàng đợi. Giao dịch thất bại không gửi thông báo; các nút nhận không gửi tiếp `BALANCE_CHANGED`. Ngoài ra, các dòng nhật ký qua `NodeRuntime._ui_log()` cũng được gắn `[Nút <id>]` và gửi qua gói tin `ACTIVITY_LOG` tới các peer đang kết nối (nút nhận chỉ hiển thị lên UI, không gửi tiếp).
 
 > **Lưu ý cho luồng 4**: Code dùng trình tự đọc, tính, chờ mô phỏng, ghi giá trị đã tính; không dùng UPDATE kiểu `balance = balance + x`. Thời gian chờ lấy từ `TRANSACTION_DELAY` trong `main.py`; mặc định 5 giây, đặt 0 để tắt. Chờ chạy trong worker, không chặn Tkinter, heartbeat hoặc mutex quản lý FIFO. Chưa có công tắc tắt điều phối.
 
@@ -51,4 +51,4 @@ Sau giao dịch thành công và trả khoá, nút gửi `BALANCE_CHANGED` tới
 3. Vẫn gửi `RELEASE` về cho coordinator để giải phóng khoá.
 
 ## 6. Node giữ quyền bị crash và đổi coordinator giữa chừng
-- **Trạng thái**: CẦN CHỐT (xem TECHS.md mục 9c, 9d).
+- **Trạng thái**: **ĐÃ TRIỂN KHAI** — Lock Lease (`15.0s`) thu hồi khoá khi holder crash; Quorum (`>= N//2 + 1`) + Fencing Token chống Split-Brain và ghi đè cũ; `sync_from_db()` khôi phục hàng đợi từ `lock_state` và follower tự gửi lại `REQUEST` khi đổi Coordinator.
