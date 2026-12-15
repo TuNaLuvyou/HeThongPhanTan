@@ -49,9 +49,7 @@ class Bully(HeartbeatMixin):
         self.epoch: int = 0
 
         self._election_answers: dict = {}
-        self._election_contacted: set = set()
         self._last_heartbeat_ack: dict = {}
-        self._heartbeat_rounds: int = 0
         self._liveness_logged = ""
 
         self._election_lock = threading.Lock()
@@ -140,7 +138,6 @@ class Bully(HeartbeatMixin):
             self.state = "ELECTING"
             self.coordinator_id = None
             self._election_answers = {}
-            self._election_contacted = set()
             self.epoch += 1
             election_epoch = self.epoch
 
@@ -148,7 +145,6 @@ class Bully(HeartbeatMixin):
         log_event(self.node_id, "ELECTION_START", f"Nút {self.node_id}; lý do: {self._format_election_reason(reason)}")
 
         if not self._wait_for_higher_answers(election_epoch):
-            return
             return
 
         with self._election_lock:
@@ -158,7 +154,6 @@ class Bully(HeartbeatMixin):
             self.state = "COORDINATOR"
             self._last_coordinator_seen = time.monotonic()
             self._last_heartbeat_ack = {}
-            self._heartbeat_rounds = 0
 
         log_event(self.node_id, "BECOME_COORDINATOR", f"Điều phối viên mới: nút {self.node_id}")
         self._broadcast_coordinator()
@@ -192,7 +187,6 @@ class Bully(HeartbeatMixin):
                     log_event(self.node_id, "ELECTION_SEND_FAIL", f"Nút nhận: {peer_id}")
                     continue
                 contacted_higher.add(peer_id)
-                self._election_contacted.add(peer_id)
                 last_contact_at = time.monotonic()
 
             if not (contacted_higher or higher_ids):
@@ -273,7 +267,6 @@ class Bully(HeartbeatMixin):
         with self._election_lock:
             if self.state == "ELECTING":
                 self._election_answers[sender_id] = True
-                self._election_contacted.add(sender_id)
 
     def _on_coordinator_announce(
         self,

@@ -58,7 +58,7 @@
 
 | `type` | Cấu trúc gói tin | Ai gửi → ai |
 |---|---|---|
-| `JOIN` / `JOIN_ACK` | `{"type": "JOIN", "from": 2, "node": {"id": 2, "ip": "10.130.28.199", "port": 3002}, "peers": [{"id": 0, "ip": "10.130.28.217", "port": 3000}]}` | Node kết nối → thành viên đang chạy; bên nhận trả cùng cấu trúc với type `JOIN_ACK`, địa chỉ của mình và các thành viên đã biết |
+| `JOIN` / `JOIN_ACK` | `{"type": "JOIN", "from": 2, "node": {"id": 2, "ip": "10.130.28.64", "port": 3002}, "peers": [{"id": 0, "ip": "10.130.28.199", "port": 3000}]}` | Node kết nối → thành viên đang chạy; bên nhận trả cùng cấu trúc với type `JOIN_ACK`, địa chỉ của mình và các thành viên đã biết |
 | `ELECTION` | `{"type": "ELECTION", "from": 2, "epoch": 1}` | Node bắt đầu bầu cử → các node có ID lớn hơn |
 | `ANSWER` | `{"type": "ANSWER", "from": 4, "to": 2}` | Chỉ node có ID lớn hơn node khởi động bầu cử → node khởi động |
 | `COORDINATOR` | `{"type": "COORDINATOR", "from": 4, "epoch": 1}` | Node thắng cử broadcast cho tất cả; coordinator đang tại vị cũng trả riêng cho node ID nhỏ hơn khi nhận `ELECTION` (FLOWS mục 2) |
@@ -89,12 +89,12 @@
   - `request_lock(node_id)` chống trùng lặp trong hàng đợi (`if node_id not in self._lock_queue`), giúp node gửi lại `REQUEST` khi đổi coordinator không bị xếp hàng 2 lần.
   - `renew_lock(node_id)` kiểm tra `self._lock_holder == node_id`, gia hạn `_lock_expires_at = time.time() + self.lease_seconds` và lưu xuống `lock_state`.
   - `expire_stale_lock()` kiểm tra quá hạn lease; nếu quá hạn, ghi log `LOCK_EXPIRED`, gọi `_advance_lock_locked()` để thu hồi và chuyển quyền cho node kế tiếp trong FIFO (tăng `_fencing_token`, mở lease 15.0s mới), trả về `(expired_holder, next_holder)`.
-  - `sync_from_db()` đọc bảng `lock_state` và `fund.fencing_token` khi node lên làm coordinator (`_sync_coordinator_role`), bảo đảm `fencing_token` không bị thụt lùi. `reset_lock()` xoá trạng thái khi coordinator hạ vai trò (`STEP_DOWN`).
+  - `sync_from_db()` đọc bảng `lock_state` và `fund.fencing_token` khi node lên làm coordinator (`_sync_coordinator_role`), lấy token lớn nhất đã thấy. `reset_lock()` xoá trạng thái khi coordinator hạ vai trò (`STEP_DOWN`). Nếu kết nối DB thất bại, thao tác lưu/khôi phục trạng thái khóa trả về mà không báo lỗi cho nơi gọi; dữ liệu khóa trong RAM có thể khác DB.
   - **Fencing Token SQL (`core/bank/service.py`)**: trong `BankService._apply_transaction()`, nếu có `fencing_token`, DB chạy:
     `UPDATE fund SET balance = %s, fencing_token = %s, updated_at = now() WHERE id = 1 AND fencing_token <= %s`
-    Điều kiện `<= %s` cho phép nhiều giao dịch hợp lệ dùng chung một `fencing_token` trong cùng phiên giữ miền găng; khi `cursor.rowcount == 0`, DB rollback, ghi log `STALE_FENCING_TOKEN` và ném `StaleFencingTokenError`.
+    Điều kiện `<= %s` cho phép nhiều giao dịch hợp lệ dùng chung một `fencing_token` trong cùng phiên giữ miền găng; khi `cursor.rowcount == 0`, DB rollback, ghi log `STALE_FENCING_TOKEN` và ném `StaleFencingTokenError`. Token mới chỉ được ghi vào `fund` khi giao dịch cập nhật thành công, nên việc cấp quyền mới tự nó chưa chặn được token cũ ở DB.
 - **`NodeRuntime` (`main.py`)**:
-  - Tham số thời gian runtime: `TRANSACTION_DELAY = 0.0` (đã bỏ độ trễ mô phỏng 5 giây và `_wait_transaction_delay()`), `STATUS_UPDATE_INTERVAL = 1.0`, `REQUEST_REPLY_TIMEOUT = 10.0`, `NETWORK_RETRY_INTERVAL = 5.0` (đã bỏ gia hạn nền `LEASE_RENEW_INTERVAL`).
+  - Tham số thời gian runtime: `STATUS_UPDATE_INTERVAL = 1.0`, `REQUEST_REPLY_TIMEOUT = 10.0`, `NETWORK_RETRY_INTERVAL = 5.0`. Giao dịch không có bước chờ mô phỏng; lease chỉ được gia hạn sau giao dịch phù hợp.
   - Máy trạng thái cục bộ `_lock_state`: `"IDLE"` | `"REQUESTING"` | `"QUEUED"` | `"GRANTED"`, cùng `_lock_sent_at`, `_fencing_token`, `_lease_deadline`, `_transaction_running`.
   - Hai pha tách biệt: `request_lock_access()` (`on_request_lock`) xin vào miền găng; `request_transaction()` (`on_deposit`, `on_withdraw`) chỉ chạy khi `_lock_state == "GRANTED"` và `not _transaction_running`; `release_lock_access()` (`on_release_lock`) chủ động trả khoá.
   - `_do_transaction()` thực thi `deposit`/`withdraw` ngay lập tức mà không tự trả khoá. Nếu bắt `StaleFencingTokenError`, đưa cục bộ về `IDLE`, ẩn số dư (`balance_hidden`), báo `"Mất quyền miền găng do hết hạn lease"`, không gửi `RENEW_LOCK` và không broadcast `BALANCE_CHANGED`. Với giao dịch hợp lệ hoặc rút vượt số dư (`False`), gửi `RENEW_LOCK` (hoặc tự gọi `bank.renew_lock` nếu là coordinator), đặt lại `_lease_deadline` thêm `15.0` giây và cập nhật `lease_remaining`.
@@ -134,7 +134,7 @@
 - ID lớn hơn thắng.
 - Khởi động vòng canh Bully ngay (không bầu chọn tức thì khi chưa có peer), đồng thời TCP tự kết nối theo cấu hình trong nền; không chờ các lần kết nối xong mới chạy Bully. Chỉ cần `--id`, không cần `--join`. `JOIN`/`JOIN_ACK` là thông điệp mạng nội bộ.
 - Khoá tập trung hai pha vào/rời miền găng (`REQUEST` / `GRANT` / `QUEUED` / `RENEW_LOCK` / `RELEASE`) kết hợp Idle Timeout Lease `15.0s` gia hạn trượt và ẩn số dư ngoài miền găng.
-- Fencing token (`WHERE id = 1 AND fencing_token <= %s`, ném `StaleFencingTokenError` khi `rowcount == 0`), lưu trạng thái khoá bền vững trong bảng `lock_state` (`sync_from_db()`), tự gửi lại `REQUEST` khi đổi coordinator lúc đang chờ, và phát lại `BALANCE_CHANGED`.
+- Fencing token (`WHERE id = 1 AND fencing_token <= %s`, ném `StaleFencingTokenError` khi `rowcount == 0`), cố gắng lưu trạng thái khoá trong bảng `lock_state` (`sync_from_db()` khi đổi coordinator), tự gửi lại `REQUEST` khi đổi coordinator lúc đang chờ, và phát lại `BALANCE_CHANGED`.
 - Số dư trong DB Supabase (`psycopg2-binary`).
 
 ## 9. Tham số thời gian & Ghi chú mở rộng
@@ -147,8 +147,8 @@
   - `REQUEST_REPLY_TIMEOUT = 10.0` (`main.py`) — chờ `GRANT`/`QUEUED` sau khi gửi `REQUEST`; quá hạn thì bầu lại (`REQUEST_NO_REPLY`).
   - `LOCK_LEASE_SECONDS = 15.0` (`core/bank/lock_manager.py`) — thời hạn giữ miền găng khi nhàn rỗi; gia hạn trượt 15.0s qua `RENEW_LOCK` sau mỗi giao dịch.
   - `STATUS_UPDATE_INTERVAL = 1.0` (`main.py`) — chu kỳ vòng nền kiểm tra `expire_stale_lock()`, đếm ngược lease cục bộ và timeout `REQUEST`.
-  - `TRANSACTION_DELAY = 0.0` (`main.py`) — không còn độ trễ mô phỏng 5 giây khi giao dịch trong miền găng.
   - `NETWORK_RETRY_INTERVAL = 5.0` (`main.py`) — chu kỳ thử kết nối lại peer TCP chưa kết nối.
 - **b. Ghi chú mở rộng**:
   - Công tắc "tắt khoá" để demo mất cập nhật trực tiếp trên UI và nút giả lập crash chưa triển khai.
   - Chia cắt mạng toàn phần (hai nhóm hoàn toàn cô lập) vẫn có thể tạo hai coordinator tạm thời trong mỗi phân vùng cho tới khi mạng thông trở lại.
+  - Chưa có quorum hoặc DB dự phòng. `lock_state` được ghi theo cách cố gắng hết sức; lỗi kết nối DB có thể khiến trạng thái khóa trong RAM không được lưu. Fencing token trong `fund` chỉ tăng sau lần ghi thành công với token mới.

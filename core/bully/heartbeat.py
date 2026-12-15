@@ -33,7 +33,6 @@ class HeartbeatMixin:
             if not self.server.send(peer_id, payload):
                 self._last_heartbeat_ack.pop(peer_id, None)
 
-        self._heartbeat_rounds += 1
         self._log_liveness()
 
     def _log_liveness(self) -> None:

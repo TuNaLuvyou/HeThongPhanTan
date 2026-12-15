@@ -126,8 +126,6 @@ class LockManagerMixin:
             )
             self._lock_expires_at = float(expires_at) if expires_at is not None else None
 
-    load_lock_state = sync_from_db
-
     # ------------------------------------------------------------------
     # Khoá loại trừ & Lock Lease
     # ------------------------------------------------------------------

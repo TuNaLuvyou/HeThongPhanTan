@@ -23,7 +23,7 @@
 ## 4. Chức năng cho người dùng
 - **Xem trạng thái node**: Thẻ **VAI TRÒ HIỆN TẠI** hiển thị vai trò (`Nút bình thường` / `Điều phối viên`), ID điều phối viên hiện tại và **Trạng thái khóa** (`Không giữ` / `Đang xin quyền…` / `Đang xếp hàng…` / `Đang giữ (Xs)`), tự động cập nhật.
 - **Vào miền găng**: Người dùng bấm **"Vào miền găng"** để gửi `REQUEST` tới coordinator. Nếu khoá đang rảnh, node nhận `GRANT` và vào miền găng ngay; nếu có node khác đang giữ, node nhận `QUEUED` và chờ theo thứ tự FIFO.
-- **Nạp tiền / Rút tiền trong miền găng**: Khi ở trạng thái `GRANTED`, giao diện hiển thị số dư quỹ, đồng hồ đếm ngược thời gian giữ còn lại (`15s`), ô nhập số tiền và các nút **Nạp tiền**, **Rút tiền**, **Rời miền găng**. Không còn độ trễ mô phỏng 5 giây (`TRANSACTION_DELAY = 0.0`): giao dịch được thực hiện ngay lập tức và người dùng có thể nạp/rút nhiều lần liên tiếp trong cùng một phiên giữ miền găng.
+- **Nạp tiền / Rút tiền trong miền găng**: Khi ở trạng thái `GRANTED`, giao diện hiển thị số dư quỹ, đồng hồ đếm ngược thời gian giữ còn lại (`15s`), ô nhập số tiền và các nút **Nạp tiền**, **Rút tiền**, **Rời miền găng**. Giao dịch không có bước chờ mô phỏng; người dùng có thể nạp/rút nhiều lần liên tiếp trong cùng một phiên giữ miền găng.
 - **Rời miền găng & tự động thu hồi khi nhàn rỗi**: Người dùng bấm **"Rời miền găng"** để gửi `RELEASE` trả quyền, hoặc hệ thống tự động thu hồi sau **15.0 giây nhàn rỗi** (`LOCK_LEASE_SECONDS = 15.0`) nếu không có giao dịch mới gia hạn lease (hoặc khi phát hiện `StaleFencingTokenError`). Sau khi rời miền găng, số dư bị ẩn lại thành `••••••••` và khung nhập giao dịch được thay bằng nút **"Vào miền găng"** cùng dòng trạng thái `"Bạn chưa vào miền găng"`.
 - **Xem Nhật ký hoạt động**: Theo dõi kết nối thành viên, xin/được cấp/trả quyền và các giao dịch trên khung **Nhật ký hoạt động** của giao diện (`NodeRuntime._ui_log()`). Mỗi dòng nhật ký gắn tiền tố `[Nút <id>]` và được gửi (`ACTIVITY_LOG`) tới các peer đang kết nối để các node cùng quan sát hoạt động của nhau. Các sự kiện bầu chọn Bully (`ELECTION_START`, `BECOME_COORDINATOR`, `STEP_DOWN`, `COORDINATOR_FAIL`...) được `log_event()` ghi ra terminal và file `logs/node_<id>.log`, không hiện từng dòng trên UI.
 - **Đồng bộ số dư giữa các máy**: Sau mỗi giao dịch thành công trong miền găng, node giữ quyền tự tải lại số dư và phát `BALANCE_CHANGED` tới các node khác (kèm cơ chế phát lại khi peer kết nối lại). Tuy nhiên, node nhận ở ngoài miền găng vẫn giữ số dư ẩn (`••••••••`) và chỉ ghi nhật ký nhắc vào miền găng để xem; số dư mới nhất sẽ được đọc từ DB khi node đó vào miền găng.
@@ -35,15 +35,16 @@
 - **Ghi vết giao dịch**: Giao dịch thành công được ghi lại (node, loại DEPOSIT/WITHDRAW, số tiền, thời điểm); yêu cầu bị từ chối không tạo bản ghi giao dịch.
 - **Thứ tự cấp quyền**: Các node chờ quyền được phục vụ theo thứ tự đến trước được cấp trước (FIFO).
 - **Cấp quyền hai pha & Idle Timeout Lease**: Node gửi `REQUEST` khi bấm "Vào miền găng", nhận `GRANT` (kèm `fencing_token`) hoặc `QUEUED`; giữ quyền trong miền găng với thời hạn nhàn rỗi `15.0` giây (`LOCK_LEASE_SECONDS = 15.0`). Mỗi giao dịch hợp lệ hoặc bị từ chối do thiếu số dư đều gửi `RENEW_LOCK` để gia hạn trượt (sliding renewal) thêm 15.0 giây, kết thúc khi node gửi `RELEASE` hoặc hết hạn nhàn rỗi.
-- **Bảo vệ ghi DB bằng Fencing Token**: Mỗi lần cấp quyền sinh `fencing_token` tăng đơn điệu; cập nhật DB kiểm tra `WHERE id = 1 AND fencing_token <= %s` để cho phép thực hiện nhiều giao dịch trong cùng một lần vào miền găng, đồng thời chặn mọi ghi trễ từ token đã bị thu hồi (`StaleFencingTokenError`).
+- **Bảo vệ ghi DB bằng Fencing Token**: Mỗi lần cấp quyền sinh `fencing_token` tăng trong trạng thái khóa; giao dịch mang token chỉ được ghi nếu token không nhỏ hơn `fund.fencing_token`. Token mới được ghi vào `fund` khi có giao dịch thành công, nên token cũ chưa chắc bị chặn ngay lúc vừa chuyển quyền nếu người giữ mới chưa ghi giao dịch.
 
 ## 6. Khi Coordinator lỗi
 - Hệ thống tự phát hiện và bầu coordinator mới bằng giải thuật Bully (kèm `epoch`).
-- Coordinator mới tự đồng bộ hàng đợi và người giữ khoá hiện hành từ bảng `lock_state` trong DB (`sync_from_db()`).
+- Coordinator mới gọi `sync_from_db()` để khôi phục hàng đợi và người giữ khoá từ bảng `lock_state` khi DB truy cập được. Việc lưu/đọc trạng thái khóa có thể bị bỏ qua khi kết nối DB lỗi.
 - Các node đang chờ ở trạng thái `REQUESTING` hoặc `QUEUED` khi thấy đổi coordinator sẽ tự động gửi lại `REQUEST` cho coordinator mới mà không làm trùng bản ghi trong hàng đợi FIFO.
 - Trên giao diện, khung **Nhật ký hoạt động** hiển thị thông báo khi gửi `REQUEST` thất bại/quá hạn phản hồi hoặc khi gửi lại yêu cầu do đổi điều phối viên; còn khi watchdog phát hiện `COORDINATOR_FAIL`, sự kiện được ghi ra terminal/file `logs/node_<id>.log` và giao diện tự động cập nhật thẻ Vai trò / Điều phối viên.
 
 ## 7. Ngoài phạm vi
 - Web app.
 - Đăng nhập/phân quyền người dùng.
-- Phân mảnh mạng (hai coordinator cùng lúc khi mạng bị chia cắt hoàn toàn).
+- Xử lý chia cắt mạng bằng quorum: hai phân vùng cô lập có thể tạm thời có hai coordinator.
+- Tự chuyển sang DB dự phòng khi DB dùng chung không truy cập được.

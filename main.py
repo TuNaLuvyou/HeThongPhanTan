@@ -129,7 +129,6 @@ class NodeRuntime:
         if self._stop_event.is_set():
             return
         self.update_status()
-        self.refresh_balance_async()
         for node_config in self.config.get("nodes", []):
             if self._stop_event.is_set():
                 return

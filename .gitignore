@@ -6,3 +6,6 @@ venv/
 logs/
 *.log
 *.docx
+*.pdf
+*.pptx
+*.ppt

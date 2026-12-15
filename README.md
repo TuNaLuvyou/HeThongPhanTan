@@ -76,7 +76,7 @@ Khi dùng chung DB, cần chờ các node kết nối và thống nhất điều
 
 1. Các máy tham gia cùng mạng ZeroTier và được duyệt thiết bị.
 2. Trong `config.json`, điền **IP ZeroTier và port của các máy cần kết nối**, gồm máy đang chạy; dùng cùng danh sách địa chỉ trên các máy. Không điền Network ID hay Public IP. Cho phép Python nhận kết nối qua firewall.
-3. Cấu hình hiện tại trong `config.json` cho 6 nút (`0`..`5`): nút `0` (`10.130.28.199:3000`), nút `1` (`10.130.28.237:3001`), nút `2` (`10.130.28.127:3002`), nút `3` (`10.130.28.175:3003`), nút `4` (`10.130.28.64:3004`), nút `5` (`10.130.28.50:3005`).
+3. Cấu hình hiện tại (bỏ thiết bị ĐạtWindow): nút `0` ĐạtMac (`10.130.28.199:3000`), nút `1` Hùng (`10.130.28.237:3001`), nút `2` Thuận (`10.130.28.64:3002`), nút `3` Thế (`10.130.28.175:3003`), nút `4` Đoàn (`10.130.28.127:3004`), nút `5` Trường (`10.130.28.50:3005`).
 4. Có thể mở từ 1 đến 6 nút theo thứ tự bất kỳ; TCP tự kết nối trong nền và nút có ID lớn nhất đang online sẽ làm Coordinator.
 5. Khi các nút hoạt động và kết nối thông suốt, giao diện sẽ hiển thị cùng Coordinator (nút có ID cao nhất đang online).
 
@@ -87,8 +87,8 @@ Giao diện dùng Tkinter/ttk với tiếng Việt có dấu: thẻ **SỐ DƯ Q
 Quy trình giao dịch theo **miền găng (Critical Section)** và **Idle Timeout Lease (`15.0s`)**:
 1. **Ngoài miền găng (`IDLE`)**: số dư bị ẩn (`••••••••`, `"Vào miền găng để xem số dư"`), ẩn ô nhập tiền và nút Nạp/Rút; giao dịch hiển thị nút **"Vào miền găng"** và dòng `"Bạn chưa vào miền găng"`.
 2. **Xin vào miền găng (`REQUEST` → `GRANT` / `QUEUED`)**: bấm **"Vào miền găng"** để gửi `REQUEST`; coordinator cấp quyền theo thứ tự FIFO (`GRANT` kèm `fencing_token` hoặc `QUEUED`).
-3. **Trong miền găng (`GRANTED`)**: hiển thị số dư quỹ thực tế, đồng hồ đếm ngược thời gian giữ còn lại (`15s`), ô nhập số tiền và các nút **Nạp tiền**, **Rút tiền**, **Rời miền găng**. Các giao dịch nạp/rút chạy ngay lập tức (không còn độ trễ mô phỏng 5 giây, `TRANSACTION_DELAY = 0.0`) và có thể thực hiện nhiều lần liên tiếp. Sau mỗi giao dịch trong miền găng (kể cả rút tiền bị từ chối vì thiếu số dư, trừ lỗi `StaleFencingTokenError`), node gửi `RENEW_LOCK` để gia hạn trượt lease thêm `15.0s`. Sau giao dịch thành công, `BALANCE_CHANGED` được phát tới các node khác (kèm phát lại nếu peer kết nối lại), nhưng chỉ node đang trong miền găng mới đọc và hiển thị số dư.
-4. **Rời miền găng (`RELEASE`) hoặc hết hạn nhàn rỗi (`15.0s`)**: bấm **"Rời miền găng"** để trả khoá, hoặc hệ thống tự thu hồi sau `15.0s` không phát sinh giao dịch mới (coordinator kiểm tra `expire_stale_lock()` mỗi `1.0s`), đưa giao diện về lại trạng thái ẩn số dư (`••••••••`). Mọi cập nhật DB đều kiểm tra `WHERE id = 1 AND fencing_token <= %s` và ném `StaleFencingTokenError` nếu token đã lỗi thời.
+3. **Trong miền găng (`GRANTED`)**: hiển thị số dư quỹ thực tế, đồng hồ đếm ngược thời gian giữ còn lại (`15s`), ô nhập số tiền và các nút **Nạp tiền**, **Rút tiền**, **Rời miền găng**. Các giao dịch nạp/rút thực hiện ngay, không có bước chờ mô phỏng, và có thể thực hiện nhiều lần liên tiếp. Sau giao dịch thành công hoặc lần rút bị từ chối vì thiếu số dư, node gửi `RENEW_LOCK` để gia hạn lease thêm `15.0s`; lỗi DB hoặc `StaleFencingTokenError` không gia hạn. Sau giao dịch thành công, `BALANCE_CHANGED` được phát tới các node khác (kèm phát lại nếu peer kết nối lại), nhưng chỉ node đang trong miền găng mới đọc và hiển thị số dư.
+4. **Rời miền găng (`RELEASE`) hoặc hết hạn nhàn rỗi (`15.0s`)**: bấm **"Rời miền găng"** để trả khoá, hoặc hệ thống tự thu hồi sau `15.0s` không phát sinh giao dịch mới (coordinator kiểm tra `expire_stale_lock()` mỗi `1.0s`), đưa giao diện về lại trạng thái ẩn số dư (`••••••••`). Giao dịch do runtime gọi mang fencing token; câu lệnh ghi DB từ chối token nhỏ hơn token hiện có trong `fund`.
 
 ### Kiểm thử
 
@@ -104,7 +104,7 @@ Trên macOS ngoài venv, dùng `python3`. Bộ test hiện có **78 test**, khô
 python -m ui.app_window
 ```
 
-Chế độ xem riêng giao diện chỉ ghi nhận thao tác mẫu (mặc định ở trạng thái `IDLE` với số dư ẩn `••••••••`), không thực hiện giao dịch thật. Khi chạy thật, hệ thống tự động thu hồi khoá nếu node giữ quyền nhàn rỗi hoặc crash quá `15.0` giây (`LOCK_LEASE_SECONDS`) và chặn ghi trễ bằng `fencing_token` (`StaleFencingTokenError`).
+Chế độ xem riêng giao diện chỉ ghi nhận thao tác mẫu (mặc định ở trạng thái `IDLE` với số dư ẩn `••••••••`), không thực hiện giao dịch thật. Khi chạy thật, lease hết hạn sau `15.0` giây không được gia hạn; coordinator kiểm tra và thu hồi khóa mỗi giây. DB từ chối fencing token cũ khi `fund` đã ghi token mới. Trạng thái khóa trong `lock_state` chỉ được lưu/khôi phục khi DB kết nối được; hệ thống chưa có quorum hoặc DB dự phòng.
 
 ### Cấu trúc thư mục
 
@@ -114,7 +114,7 @@ core/bully/       Giải thuật Bully, Epoch và Heartbeat watchdog
 core/network/     TCP Socket, thành viên mạng (JOIN/JOIN_ACK) và log_event
 ui/               Giao diện Tkinter
 db/schema.sql     Lược đồ (fund, transactions, lock_state) và dữ liệu khởi tạo
-tests/            Kiểm thử tự động (75 unit test)
+tests/            Kiểm thử tự động (78 test)
 docs/             Nghiệp vụ, giao thức, luồng, hướng dẫn kiểm thử và báo cáo
 main.py           Khởi động và ghép các module (NodeRuntime)
 config.json       Cấu hình 6 node
@@ -122,7 +122,7 @@ requirements.txt  Thư viện cần cài
 .env.example      Mẫu cấu hình kết nối DB
 ```
 
-`venv/` là môi trường Python cục bộ. `logs/` và `__pycache__/` tự tạo lại khi chạy, được bỏ qua trong Git và có thể dọn khi không cần dữ liệu cũ. Script tạo PR, nội dung PR cũ và script smoke UI tạm trong `logs/` đã được dọn; các lệnh chạy ứng dụng và unittest không phụ thuộc các file này.
+`venv/` là môi trường Python cục bộ. `logs/` và `__pycache__/` tự tạo lại khi chạy và được bỏ qua trong Git.
 
 
 

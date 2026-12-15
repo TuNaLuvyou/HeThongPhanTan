@@ -3,7 +3,7 @@
 
 import os
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Optional
 
 import psycopg2
 
