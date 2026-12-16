@@ -8,12 +8,12 @@ Hệ thống Quỹ chung Phân tán áp dụng giải thuật Bully và cơ ch�
 
 | STT | Vai trò | Hệ điều hành | Họ tên | File phụ trách | Nhiệm vụ |
 |:---:|---|---|---|---|---|
-| 1 | Trưởng nhóm | macOS ARM | Trần Hoàng Đạt (N23DCCN009) | main.py, docs/, repo Git | Quản lý repo Git, thiết kế gói tin JSON (ghi vào docs/TECHS.md), lập trình main.py, tích hợp hệ thống. |
-| 2 | Thành viên 2 | macOS ARM | Sang Xuân Hùng (N23DCCN159) | core/bully/ | Lập trình giải thuật Bully (ELECTION, ANSWER, COORDINATOR, heartbeat, phát hiện coordinator lỗi). |
-| 3 | Thành viên 3 | Linux 1 | Trần Trường Thuận (N23DCCN060) | core/network/ | Lập trình tầng mạng Socket TCP (bind port theo ID, gửi/nhận JSON). |
-| 4 | Thành viên 4 | Linux 2 | Đặng Văn Thế (N23DCCN058) | core/bank/, db/schema.sql, config.json | Lập trình Quỹ chung, truy cập DB và cơ chế khoá loại trừ tương hỗ (lease, fencing token, hàng đợi bền vững); quản lý IP/cấu hình mạng (ZeroTier). |
-| 5 | Thành viên 5 | Windows 1 | Phạm Văn Đoàn (N23DCCN010) | ui/app_window.py | Lập trình giao diện Desktop Tkinter. |
-| 6 | Thành viên 6 | Windows 2 | Lê Huy Trường (N23DCCN064) | (kịch bản test, log, báo cáo) | Xây dựng kịch bản kiểm thử demo, thu thập log, viết báo cáo đồ án. |
+| 1 | Trưởng nhóm | macOS ARM | Trần Hoàng Đạt (N23DCCN009) | main.py, tests/test_startup.py, docs/, repo Git | Quản lý repo Git, thiết kế gói tin JSON (ghi vào docs/TECHS.md); lập trình khung NodeRuntime (main.py), xử lý giao nhau Bully & Loại trừ tương hỗ khi đổi Coordinator. |
+| 2 | Thành viên 2 | macOS ARM | Sang Xuân Hùng (N23DCCN159) | core/bully/election.py, tests/test_bully.py | Lập trình lõi giải thuật Bully (ELECTION, ANSWER, COORDINATOR, quản lý Epoch, timeout bầu chọn) và kiểm thử bầu cử. |
+| 3 | Thành viên 3 | Linux 1 | Trần Trường Thuận (N23DCCN060) | core/bully/heartbeat.py, core/network/ (server.py, connection.py), tests/test_membership.py | Lập trình tầng mạng TCP & bắt tay JOIN/JOIN_ACK kích hoạt bầu chọn PEER_JOINED; cài đặt HEARTBEAT/HEARTBEAT_ACK và watchdog phát hiện Coordinator lỗi. |
+| 4 | Thành viên 4 | Linux 2 | Đặng Văn Thế (N23DCCN058) | core/bank/lock_manager.py, db/schema.sql (lock_state), config.json, tests/test_concurrent_access.py, tests/test_resilience.py | Lập trình Loại trừ tương hỗ phía Coordinator (hàng đợi FIFO, Lock Lease 15s, thu hồi quá hạn, sync_from_db) và cấu hình mạng ZeroTier. |
+| 5 | Thành viên 5 | Windows 1 | Phạm Văn Đoàn (N23DCCN010) | ui/app_window.py, đồng bộ số dư & miền găng UI (main.py), tests/test_balance_sync.py | Lập trình giao diện Tkinter, máy trạng thái miền găng phía Client (ẩn số dư, đếm ngược lease) và đồng bộ BALANCE_CHANGED. |
+| 6 | Thành viên 6 | Windows 2 | Lê Huy Trường (N23DCCN064) | core/bank/service.py, db/schema.sql (fund, transactions), core/network/logger.py, tests/test_lock_flow.py, tests/test_transaction_delay.py, docs/TESTING.md | Cài đặt bảo vệ DB bằng Fencing Token (StaleFencingTokenError), gia hạn RENEW_LOCK/RELEASE, log sự kiện, kiểm thử 2 pha và tổng hợp báo cáo. |
 
 ## 1. Mô tả bài toán
 Quỹ dùng chung phân tán giữa 6 máy trạm, áp dụng giải thuật Bully (bầu chọn coordinator) và loại trừ tương hỗ tập trung (coordinator cấp quyền truy cập số dư lưu trong DB).
