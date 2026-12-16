@@ -343,7 +343,7 @@ class LockFlowTest(unittest.TestCase):
         self.assertEqual([], node3.bank.tx)
         self.assertEqual("IDLE", node3.runtime._lock_state)
         self.assertFalse(any(msg.get("type") == "REQUEST" for _, msg in node3.server.sent))
-        self.assertIn(("transaction_status", "Bạn chưa vào miền găng"), node3.app.events)
+        self.assertIn(("transaction_status", "Bạn chưa vào quỹ"), node3.app.events)
 
     def test_demoted_coordinator_clears_lock_state(self):
         """FLOWS muc 3: mat vai tro coordinator thi hang doi cu phai bi xoa sach."""
