@@ -58,7 +58,7 @@ class BalanceSyncTest(unittest.TestCase):
                         lambda: ("balance", f"{new_balance:,}") in sender.app.events
                     ))
                     self.assertTrue(wait_until(lambda: any(
-                        "vào miền găng để xem số dư" in str(value)
+                        "vào quỹ để xem số dư" in str(value)
                         for event_kind, value in receiver.app.events if event_kind == "log"
                     )))
 
@@ -107,7 +107,7 @@ class BalanceSyncTest(unittest.TestCase):
         sender._broadcast_balance_changed()
         self.assertIn(4, sender._pending_balance_notifications)
         self.assertTrue(wait_until(lambda: any(
-            "vào miền găng để xem số dư" in str(value)
+            "vào quỹ để xem số dư" in str(value)
             for kind, value in self.runtimes[5].app.events if kind == "log"
         )))
 

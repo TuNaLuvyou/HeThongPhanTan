@@ -133,7 +133,7 @@ class AppWindow:
             balance_row, size=32, bold=True, color="#176B54", textvariable=self.balance_var,
         ).pack(side=tk.LEFT)
         self._label(balance_row, "VND", size=10, color="#697586").pack(side=tk.LEFT, padx=(8, 0), anchor="s", pady=7)
-        self.updated_var = tk.StringVar(value="Vào miền găng để xem số dư")
+        self.updated_var = tk.StringVar(value="Vào quỹ để xem số dư")
         self._label(balance_card, size=10, color="#697586", textvariable=self.updated_var).pack(anchor="w")
 
         status_card = self._card(overview)
@@ -168,7 +168,7 @@ class AppWindow:
         self.action_body.pack(fill=tk.X)
 
         self.request_lock_button = ttk.Button(
-            self.action_body, text="Vào miền găng", style="Deposit.Fund.TButton",
+            self.action_body, text="Vào quỹ", style="Deposit.Fund.TButton",
             command=self._handle_request_lock,
         )
 
@@ -200,14 +200,14 @@ class AppWindow:
 
         bottom_row = tk.Frame(action_frame, background="#FFFFFF")
         bottom_row.pack(fill=tk.X, pady=(12, 0))
-        self.transaction_status_var = tk.StringVar(value="Bạn chưa vào miền găng")
+        self.transaction_status_var = tk.StringVar(value="Bạn chưa vào quỹ")
         self.transaction_status_label = self._label(
             bottom_row, size=11, color="#697586", bold=True,
             textvariable=self.transaction_status_var, wraplength=400,
         )
         self.transaction_status_label.pack(side=tk.LEFT, anchor="w")
         self.release_lock_button = ttk.Button(
-            bottom_row, text="Rời miền găng", style="Danger.Fund.TButton",
+            bottom_row, text="Rời quỹ", style="Danger.Fund.TButton",
             command=self._handle_release_lock,
         )
 
@@ -261,7 +261,7 @@ class AppWindow:
     def _hide_balance(self) -> None:
         """Ẩn số dư quỹ khi nút không giữ quyền miền găng."""
         self.balance_var.set("••••••••")
-        self.updated_var.set("Vào miền găng để xem số dư")
+        self.updated_var.set("Vào quỹ để xem số dư")
 
     def _apply_transaction_busy(self, is_busy: bool) -> None:
         """Khóa hoặc mở khóa các nút thao tác trong miền găng."""
@@ -350,7 +350,7 @@ class AppWindow:
             lowered = text.lower()
             if any(word in lowered for word in ("lỗi", "thất bại", "không đủ", "hết hạn", "mất quyền")):
                 color = "#B54738"
-            elif text == "Bạn chưa vào miền găng":
+            elif text == "Bạn chưa vào quỹ":
                 color = "#697586"
             else:
                 color = "#176B54"
@@ -428,14 +428,14 @@ class AppWindow:
     def _handle_request_lock(self) -> None:
         """Xử lý khi người dùng bấm nút Vào miền găng."""
         if self.on_request_lock is None:
-            self._append_log("[Giao diện] Yêu cầu vào miền găng (chế độ xem trước, chưa tích hợp)")
+            self._append_log("[Giao diện] Yêu cầu vào quỹ (chế độ xem trước, chưa tích hợp)")
             return
         self.on_request_lock()
 
     def _handle_release_lock(self) -> None:
         """Xử lý khi người dùng bấm nút Rời miền găng."""
         if self.on_release_lock is None:
-            self._append_log("[Giao diện] Yêu cầu rời miền găng (chưa tích hợp)")
+            self._append_log("[Giao diện] Yêu cầu rời quỹ (chưa tích hợp)")
             return
         self.on_release_lock()
 
@@ -458,7 +458,7 @@ def run_standalone(node_id: int = 0) -> None:
     app.post_event("coordinator", "chưa xác định")
     app.post_event("lock_state", "IDLE")
     app.post_event("balance_hidden")
-    app.post_event("transaction_status", "Bạn chưa vào miền găng")
+    app.post_event("transaction_status", "Bạn chưa vào quỹ")
 
     root.mainloop()
 
