@@ -143,7 +143,7 @@ class TransactionDelayTest(unittest.TestCase):
         self.assertIn(("lock_state", "IDLE"), self.node.app.events)
         self.assertIn(("balance_hidden", None), self.node.app.events)
         self.assertIn(
-            ("transaction_status", "Hết thời gian nhàn rỗi (15s), đã tự rời miền găng"),
+            ("transaction_status", "Hết thời gian nhàn rỗi (15s), đã tự rời quỹ"),
             self.node.app.events,
         )
         self.assertEqual(4, self.coordinator.bank._lock_holder)
@@ -198,7 +198,7 @@ class TransactionDelayTest(unittest.TestCase):
         self.assertIn(("lock_state", "IDLE"), self.node.app.events)
         self.assertIn(("balance_hidden", None), self.node.app.events)
         self.assertIn(
-            ("transaction_status", "Mất quyền miền găng do hết hạn lease"),
+            ("transaction_status", "Mất quyền vào quỹ do hết hạn lease"),
             self.node.app.events,
         )
         self.assertIn(("transaction_busy", False), self.node.app.events)
@@ -221,7 +221,7 @@ class TransactionDelayTest(unittest.TestCase):
         self.assertEqual("IDLE", self.node._lock_state)
         self.assertIn(("lock_state", "IDLE"), self.node.app.events)
         self.assertIn(("balance_hidden", None), self.node.app.events)
-        self.assertIn(("transaction_status", "Bạn chưa vào miền găng"), self.node.app.events)
+        self.assertIn(("transaction_status", "Bạn chưa vào quỹ"), self.node.app.events)
         self.assertEqual(4, self.coordinator.bank._lock_holder)
         self.assertEqual("GRANTED", node4._lock_state)
 
@@ -323,7 +323,7 @@ class RuntimeConcurrentRequestsTest(unittest.TestCase):
         self.assertEqual("GRANTED", holder.runtime._lock_state)
         self.assertEqual("QUEUED", waiting.runtime._lock_state)
         self.assertIn(("lock_state", "QUEUED"), waiting.app.events)
-        self.assertIn(("transaction_status", "Đang xếp hàng chờ vào miền găng…"), waiting.app.events)
+        self.assertIn(("transaction_status", "Đang xếp hàng chờ vào quỹ…"), waiting.app.events)
 
         holder.app.on_deposit(100)
         self.assertTrue(wait_until(lambda: holder.bank.tx == [("DEPOSIT", holder_id, 100)]

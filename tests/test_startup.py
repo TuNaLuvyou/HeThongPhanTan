@@ -58,7 +58,7 @@ class StartupTest(unittest.TestCase):
         self.assertTrue(callable(runtime.app.on_withdraw))
         runtime.app.post_event.assert_any_call("lock_state", "IDLE")
         runtime.app.post_event.assert_any_call("balance_hidden")
-        runtime.app.post_event.assert_any_call("transaction_status", "Bạn chưa vào miền găng")
+        runtime.app.post_event.assert_any_call("transaction_status", "Bạn chưa vào quỹ")
 
     def test_close_during_background_connection_stops_retry(self):
         runtime = self.make_runtime()

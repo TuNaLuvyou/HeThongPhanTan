@@ -95,7 +95,7 @@ class NodeRuntime:
 
         self.app.post_event("lock_state", "IDLE")
         self.app.post_event("balance_hidden")
-        self.app.post_event("transaction_status", "Bạn chưa vào miền găng")
+        self.app.post_event("transaction_status", "Bạn chưa vào quỹ")
 
         threading.Thread(target=self._start_services, daemon=True).start()
         threading.Thread(target=self._periodic_update, daemon=True).start()
@@ -280,14 +280,14 @@ class NodeRuntime:
                 return
             self._clear_lock_state_locked()
 
-        self._ui_log("[Khoá] Hết thời gian nhàn rỗi (15s), đã tự rời miền găng")
+        self._ui_log("[Khoá] Hết thời gian nhàn rỗi (15s), đã tự rời quỹ")
         if call_release:
             self.release_lock()
         self.app.post_event("lock_state", "IDLE")
         self.app.post_event("balance_hidden")
         self.app.post_event(
             "transaction_status",
-            "Hết thời gian nhàn rỗi (15s), đã tự rời miền găng",
+            "Hết thời gian nhàn rỗi (15s), đã tự rời quỹ",
         )
 
     def _check_local_lease_expiry(self) -> None:
@@ -327,7 +327,7 @@ class NodeRuntime:
                 if self._lock_state == "REQUESTING":
                     self._lock_state = "QUEUED"
             self.app.post_event("lock_state", "QUEUED")
-            self.app.post_event("transaction_status", "Đang xếp hàng chờ vào miền găng…")
+            self.app.post_event("transaction_status", "Đang xếp hàng chờ vào quỹ…")
         else:
             self.server.send(requester, {"type": "QUEUED", "from": self.node_id})
 
@@ -378,7 +378,7 @@ class NodeRuntime:
 
         with self._pending_lock:
             if self._lock_state != "IDLE":
-                self._ui_log("Đang chờ hoặc đã vào miền găng, vui lòng đợi")
+                self._ui_log("Đang chờ hoặc đã vào quỹ, vui lòng đợi")
                 return
             self._lock_state = "REQUESTING"
             self._lock_sent_at = time.monotonic()
@@ -387,8 +387,8 @@ class NodeRuntime:
 
         self._last_coordinator_id = coordinator_id
         self.app.post_event("lock_state", "REQUESTING")
-        self.app.post_event("transaction_status", "Đang gửi yêu cầu vào miền găng…")
-        self._ui_log(f"Gửi yêu cầu xin vào miền găng tới điều phối viên {coordinator_id}")
+        self.app.post_event("transaction_status", "Đang gửi yêu cầu vào quỹ…")
+        self._ui_log(f"Gửi yêu cầu xin vào quỹ tới điều phối viên {coordinator_id}")
 
         if self.bully.is_coordinator():
             result = self.bank.request_lock(self.node_id)
@@ -406,11 +406,11 @@ class NodeRuntime:
                 return
             self._clear_lock_state_locked()
 
-        self._ui_log("[Khoá] Rời miền găng, trả quyền truy cập")
+        self._ui_log("[Khoá] Rời quỹ, trả quyền truy cập")
         self.release_lock()
         self.app.post_event("lock_state", "IDLE")
         self.app.post_event("balance_hidden")
-        self.app.post_event("transaction_status", "Bạn chưa vào miền găng")
+        self.app.post_event("transaction_status", "Bạn chưa vào quỹ")
 
     def _deliver_next(self, holder: int, next_holder) -> None:
         """Coordinator ghi nhận trả khoá và cấp tiếp cho node kế trong hàng đợi FIFO."""
@@ -431,8 +431,8 @@ class NodeRuntime:
         """Người dùng bấm Nạp/Rút trong miền găng: chạy giao dịch ngay."""
         with self._pending_lock:
             if self._lock_state != "GRANTED":
-                self._ui_log("Bạn chưa vào miền găng, không thể thực hiện giao dịch")
-                self.app.post_event("transaction_status", "Bạn chưa vào miền găng")
+                self._ui_log("Bạn chưa vào quỹ, không thể thực hiện giao dịch")
+                self.app.post_event("transaction_status", "Bạn chưa vào quỹ")
                 return
             if self._transaction_running:
                 self._ui_log("Đang xử lý giao dịch trước, vui lòng đợi")
@@ -471,10 +471,10 @@ class NodeRuntime:
             self.release_lock()
             return
 
-        self._ui_log("[Khoá] Đã được cấp quyền vào miền găng")
+        self._ui_log("[Khoá] Đã được cấp quyền vào quỹ")
         self.app.post_event("lock_state", "GRANTED")
         self.app.post_event("lease_remaining", math.ceil(lease_seconds))
-        self.app.post_event("transaction_status", "Đã vào miền găng, sẵn sàng giao dịch")
+        self.app.post_event("transaction_status", "Đã vào quỹ, sẵn sàng giao dịch")
         self.refresh_balance_async()
 
     def _do_transaction(
@@ -521,7 +521,7 @@ class NodeRuntime:
             self.app.post_event("balance_hidden")
             self.app.post_event(
                 "transaction_status",
-                "Mất quyền miền găng do hết hạn lease",
+                "Mất quyền vào quỹ do hết hạn lease",
             )
         except Exception as exc:
             had_error = True
@@ -630,7 +630,7 @@ class NodeRuntime:
                     self._ui_log(f"[Số dư] Nút {sender} vừa giao dịch, đang cập nhật số dư")
                     self.refresh_balance_async()
                 else:
-                    self._ui_log(f"[Số dư] Nút {sender} vừa giao dịch (vào miền găng để xem số dư)")
+                    self._ui_log(f"[Số dư] Nút {sender} vừa giao dịch (vào quỹ để xem số dư)")
             return
 
         if message_type in ("JOIN", "JOIN_ACK"):
@@ -692,7 +692,7 @@ class NodeRuntime:
                     self._lock_state = "QUEUED"
             if is_waiting:
                 self.app.post_event("lock_state", "QUEUED")
-                self.app.post_event("transaction_status", "Đang xếp hàng chờ vào miền găng…")
+                self.app.post_event("transaction_status", "Đang xếp hàng chờ vào quỹ…")
             self._ui_log(
                 f"[Khoá] Điều phối viên {message.get('from')} đã nhận đơn, đang xếp hàng chờ quyền"
             )
